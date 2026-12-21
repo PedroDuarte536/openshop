@@ -21,7 +21,7 @@ describe('builder palette', () => {
   }
   it('adds widgets and rows by click, and drags them with their data', async () => {
     const { m, store } = await setup();
-    expect(m.all('.tile').length).toBe(27);
+    expect(m.all('.tile').length).toBe(29);
     await m.click(button(m.el, 'Heading', '.tile'));
     expect(store.doc().nodes.length).toBe(1);
     await m.click(button(m.el, 'Offers', '.tile.shop'));
@@ -30,6 +30,21 @@ describe('builder palette', () => {
     await m.click(m.all('.row')[1]);
     expect(store.doc().nodes.at(-1)!.children!.length).toBe(2);
     expect(drag(m.all('.row')[1])).toEqual({ 'application/x-os-section': '{"spans":[6,6]}' });
+  });
+  it('offers what addons bring', async () => {
+    const { m, store } = await setup();
+    expect(m.text()).not.toContain('From addons');
+    store.blocks.set([{ id: 'acme.extras/countdown', addon: 'Extras', title: 'Countdown', description: null, fields: [] }]);
+    await m.settle();
+    const tile = button(m.el, 'Countdown', '.tile');
+    expect(drag(tile)).toEqual({ 'application/x-os-widget': '{"type":"addonBlock","props":{"block":"acme.extras/countdown","settings":{}}}' });
+    await m.click(tile);
+    expect(store.selected()!.props).toEqual({ block: 'acme.extras/countdown', settings: {} });
+    await m.click(button(m.el, 'Layers', 'nav button'));
+    expect(m.text('.tree')).toContain('Countdown');
+    store.blocks.set([]);
+    await m.settle();
+    expect(m.text('.tree')).toContain('From an addon');
   });
   it('adds ready-made sections and fits their previews', async () => {
     const { m, store } = await setup();

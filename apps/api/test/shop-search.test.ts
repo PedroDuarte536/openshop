@@ -25,7 +25,7 @@ test("category and search pages: filters with counts, chips, sort and paging, al
   const { p } = await shop(c);
   const page = await c.app.inject({ url: "/shop/category/mugs?f.colour=sand" });
   assert.equal(page.statusCode, 200);
-  assert.equal(page.headers["cache-control"], "public, max-age=60", "nothing personal: cacheable");
+  assert.equal(page.headers["cache-control"], "public, max-age=0, s-maxage=60", "nothing personal: cacheable");
   const html = page.body;
   assert.match(html, /<form method="get" action="\/shop\/category\/mugs" data-os-filters>/);
   assert.match(html, /<input type="checkbox" name="f.colour" value="sand" checked><i class="os-vsw" style="background:#d8c3a5"><\/i><span>Sand<\/span><small>1<\/small>/);
@@ -109,6 +109,7 @@ test("the visitor's own prices: JSON search for price sorting and filtering, pri
 
 test("searches are rate limited per visitor", async () => {
   const c = await make();
+  await c.app.inject("/search?q=x"); // the first one may have to compile the pages, and the budget grows meanwhile
   let last = 0;
   for (let i = 0; i < 70; i++) last = (await c.app.inject({ url: "/search?q=x", remoteAddress: "10.0.0.9" })).statusCode;
   assert.equal(last, 429);
@@ -129,7 +130,7 @@ test("product pages: public details, bundle contents and savings, and the bundle
   assert.match(setPage, /<span class="os-bc-q">2 ×<\/span> <span class="os-bc-n"><a href="\/shop\/product\/[^"]+">Stoneware Mug<\/a><\/span>/);
   assert.match(setPage, /<span class="os-bc-q">1 ×<\/span> <span class="os-bc-n">Secret Prototype Mug<\/span>/, "hidden components are listed without a link");
   assert.match(setPage, /Save €27\.00 compared with buying separately/, "2 × 24 + 99 = 147, sold at 120");
-  assert.match(setPage, /max="5"/, "limited by the components' stock: 10 mugs, 2 per set");
+  assert.equal((await c.app.inject({ url: `/api/shop/prices?ids=${set.id}` })).json().items[0].available, 5, "limited by the components' stock: 10 mugs, 2 per set");
   const mugPage = (await c.app.inject({ url: `/shop/product/${p.mug.id}` })).body;
   const inBundles = /<section class="os-inb[^>]*>([\s\S]*?)<\/section>/.exec(mugPage)?.[1] ?? "";
   assert.match(inBundles, /As seen in these bundles[\s\S]*Breakfast set/);

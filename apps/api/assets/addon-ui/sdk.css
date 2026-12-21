@@ -1,0 +1,16 @@
+/* The look of the backoffice, for addons' pages. Plain elements look right by themselves; the classes are .btn (.primary,
+   .danger, .sm), .pill (.ok, .warn, .bad, .info), .muted, .error and .row (things next to each other). */
+:root{--ink:#141A33;--paper:#F5F6FA;--line:#E1E5EE;--muted:#68718F;--blue:#2B4BFF;--ok:#12805C;--warn:#A15C00;--bad:#C0262D}
+*,*::before,*::after{box-sizing:border-box}
+html{background:transparent}
+body{margin:0;color:var(--ink);font:500 14px/1.5 Figtree,system-ui,sans-serif;overflow:hidden}
+[hidden]{display:none!important}
+h1,h2,h3{margin:0 0 12px;letter-spacing:-.01em;line-height:1.2}h1{font-size:26px}h2{font-size:20px}h3{font-size:16px}p{margin:0 0 12px}a{color:var(--blue)}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:3px solid rgba(43,75,255,.35);outline-offset:1px}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:10px 16px;border:1.5px solid var(--line);border-radius:11px;background:#fff;font-weight:700;cursor:pointer;text-decoration:none;color:var(--ink)}
+.btn:hover{border-color:var(--ink)}.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}.btn.danger{color:var(--bad)}.btn.sm{padding:6px 11px;font-size:12.5px;border-radius:9px}.btn:disabled{opacity:.5;cursor:default}
+input:not([type=checkbox],[type=radio]),select,textarea{padding:9px 12px;border:1.5px solid var(--line);border-radius:11px;background:#fff}
+table{width:100%;border-collapse:collapse}th,td{padding:11px 12px;text-align:left;border-bottom:1px solid #EEF0F6}th{font-size:12px;color:var(--muted);background:#FAFBFD}tr:last-child td{border-bottom:0}
+.pill{display:inline-block;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:800;background:#EEF0F6;color:var(--muted)}.pill.ok{background:#E3F6EE;color:var(--ok)}.pill.warn{background:#FFF1D6;color:var(--warn)}.pill.bad{background:#FDE7E8;color:var(--bad)}.pill.info{background:#E6EBFF;color:var(--blue)}
+.muted{color:var(--muted)}.error{color:var(--bad);font-weight:600}.row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}

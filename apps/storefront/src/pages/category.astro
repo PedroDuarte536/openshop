@@ -1,0 +1,9 @@
+---
+// A category, or the whole shop.
+import Built from "../components/Built.astro";
+import Page from "../components/Page.astro";
+import Slot from "../kit/Slot.astro";
+import type { PageOf } from "../lib/data.ts";
+const page = Astro.locals.page as PageOf<"category">;
+---
+<Page as="category"><Slot name="category.top" /><Built design={page.design} /><Slot name="category.bottom" /></Page>

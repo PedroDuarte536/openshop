@@ -1,0 +1,17 @@
+{
+  "type": "object",
+  "required": ["apiKey", "senderEmail"],
+  "properties": {
+    "apiKey": { "type": "string", "title": "API key", "description": "From your Acme account. The pretend carrier shows it on its page.", "writeOnly": true },
+    "senderEmail": { "type": "string", "title": "Sender's email", "format": "email" },
+    "priceWithoutAcme": { "type": "number", "title": "Delivery price while Acme doesn't answer", "description": "Empty: customers can't order until Acme answers again.", "minimum": 0 },
+    "service": { "type": "string", "title": "Service", "description": "For orders that come without a choice, from other systems for example.", "enum": ["standard", "express"], "enumNames": ["Standard (2 to 4 days)", "Express (next day)"], "default": "standard" },
+    "createFor": { "type": "array", "title": "Create shipments for", "description": "Nothing chosen: every order.", "items": { "type": "string", "enum": ["small", "large"], "enumNames": ["Orders under 50", "Orders of 50 and more"] } },
+    "insurance": { "type": "boolean", "title": "Insure shipments", "default": false },
+    "boxes": {
+      "type": "array", "title": "Your boxes", "maxItems": 5,
+      "items": { "type": "object", "required": ["name", "maxItems"], "properties": { "name": { "type": "string", "title": "Name" }, "maxItems": { "type": "integer", "title": "Items that fit", "minimum": 1 } } }
+    },
+    "note": { "type": "string", "title": "Note on the label", "format": "textarea", "maxLength": 100 }
+  }
+}

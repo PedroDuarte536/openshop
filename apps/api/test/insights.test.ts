@@ -3,14 +3,15 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SqliteDataStore } from "@openshop/db";
+import { memoryStore } from "./store.ts";
 import { instantToLocal } from "@openshop/pricing";
 import { buildApp } from "../src/app.ts";
 import { ensureAdmin } from "../src/auth.ts";
 import { openDb } from "../src/types.ts";
+import { visitor } from "./shop-helpers.ts";
 
 async function make() {
-  const store = new SqliteDataStore(":memory:");
+  const store = memoryStore();
   await ensureAdmin(openDb(store), "admin@test.io", "pw-123456");
   const app = buildApp(store, { authSecret: "s", uploadDir: mkdtempSync(join(tmpdir(), "up-")) });
   const h = { authorization: `Bearer ${(await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "admin@test.io", password: "pw-123456" } })).json().token}` };
@@ -19,18 +20,14 @@ async function make() {
   return { app, api, db: openDb(store) };
 }
 type Ctx = Awaited<ReturnType<typeof make>>;
-const form = (o: Record<string, string>, cookie?: string) => ({ payload: new URLSearchParams(o).toString(), headers: { "content-type": "application/x-www-form-urlencoded", ...(cookie ? { cookie } : {}) } });
 
 /** A shopper fills a cart, enters the code, maybe picks an option, and maybe orders. */
 async function shopper(c: Ctx, productId: string, code: string, pick: "automatic" | "code" | null, order: boolean, email: string) {
-  const add = await c.app.inject({ method: "POST", url: "/shop/cart/add", ...form({ productId, qty: "1" }) });
-  const cookie = String(add.headers["set-cookie"]).split(";")[0];
-  let view = (await c.app.inject({ method: "POST", url: "/api/shop/cart/codes", headers: { cookie }, payload: { code } })).json();
-  if (pick) view = (await c.app.inject({ method: "PUT", url: "/api/shop/cart/selection", headers: { cookie }, payload: { scenario: pick } })).json();
-  if (!order) return null;
-  const co = await c.app.inject({ method: "POST", url: "/shop/checkout", ...form({ name: "S", email, address: "x", quote: view.quote }, cookie) });
-  assert.equal(co.statusCode, 303, co.body);
-  return String(co.headers.location).split("/").pop()!;
+  const v = visitor(c.app);
+  await v.add(productId);
+  await v.ok("POST", "/api/shop/cart/codes", { code });
+  if (pick) await v.ok("PUT", "/api/shop/cart/selection", { scenario: pick });
+  return order ? v.buy(email, "S") : null;
 }
 
 test("choices: how many shoppers picked the influencer's code although the automatic offers were cheaper", async () => {
@@ -89,7 +86,7 @@ test("discount reports: totals, previous period, by day, by offer, by campaign, 
   assert.deepEqual(s.savedForLater, { orders: 1, extraPaid: 20 });
   const days = (await c.api("GET", "/api/reports/discounts?groupBy=day")).json().items;
   assert.equal(days.length, 30, "every day of the default 30-day period, including empty days");
-  assert.deepEqual(days.at(-1), { day: days.at(-1).day, orders: 2, ordersWithDiscount: 2, revenue: 160, discountCost: 40 });
+  assert.deepEqual(days.at(-1), { day: days.at(-1).day, orders: 2, ordersWithDiscount: 2, revenue: 160, discountCost: 40, charges: 0, chargesDiscount: 0 });
   const offers = (await c.api("GET", "/api/reports/discounts?groupBy=discount")).json().items;
   assert.deepEqual(offers.map((o: { name: string; orders: number; discountCost: number; revenue: number }) => [o.name, o.orders, o.discountCost, o.revenue]), [["Loyalty", 1, 20, 70], ["Vase sale", 2, 20, 160]]);
   const camps = (await c.api("GET", "/api/reports/discounts?groupBy=campaign")).json().items;
@@ -103,4 +100,17 @@ test("discount reports: totals, previous period, by day, by offer, by campaign, 
     assert.equal((await c.api("GET", `/api/reports/discounts?${q}`)).statusCode, 400, q);
   }
   assert.ok(sale.id);
+});
+
+test("delivery and other charges aren't revenue: they are reported apart, by what they are for", async () => {
+  const c = await make();
+  const at = new Date().toISOString(), order = (over: object) => c.db.orders.insert({ lines: [], status: "pending", customer: { name: "A", email: "a@x.io", address: "x" }, createdAt: at, total: 0, ...over });
+  await order({ subtotal: 40, total: 47, chargesTotal: 7, charges: [{ addonId: "a.b", kind: "delivery", label: "Standard", amount: 5 }, { addonId: "a.c", kind: "wrapping", label: "Gift", amount: 2 }] });
+  await order({ subtotal: 60, total: 60 });
+  await order({ subtotal: 10, total: 14.9, chargesTotal: 4.9, charges: [{ addonId: "a.b", kind: "delivery", label: "Express", amount: 4.9 }] });
+  const s = (await c.api("GET", "/api/reports/summary")).json();
+  assert.deepEqual([s.revenue, s.avgOrderValue, s.charges], [110, 36.67, 11.9]);
+  assert.deepEqual(s.chargesByKind, [{ kind: "delivery", title: "delivery", orders: 2, amount: 9.9, given: 0 }, { kind: "wrapping", title: "wrapping", orders: 1, amount: 2, given: 0 }]);
+  const day = (await c.api("GET", "/api/reports/discounts?groupBy=day")).json().items.at(-1);
+  assert.deepEqual([day.revenue, day.charges], [110, 11.9]);
 });

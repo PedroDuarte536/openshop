@@ -6,7 +6,7 @@ import { FEATURES, TEMPLATES, effective } from '@openshop/iam';
 import matrix from '../../../api/test/access-matrix.json';
 import { App } from './app';
 import { appConfig } from './app.config';
-import { SCREENS, routes } from './app.routes';
+import { SCREENS, LAZY_SCREENS, routes } from './app.routes';
 import { accessGuard } from './auth';
 import { ApiService } from './api.service';
 import { meFor } from './testing/fixtures';
@@ -27,7 +27,7 @@ describe('app shell', () => {
 
   it('shows the owner every menu entry and signs out (telling the server, for the activity log)', async () => {
     const { f, el, http } = shell(meFor('sudo'));
-    expect(menu(el)).toEqual(['Products', 'Categories', 'Orders', 'Discounts', 'Customers', 'Insights', 'Pages', 'Activity', 'Settings', 'Team', 'My account']);
+    expect(menu(el)).toEqual(['Products', 'Categories', 'Orders', 'Discounts', 'Customers', 'Insights', 'Pages', 'Addons', 'Activity', 'Settings', 'Team', 'My account']);
     expect(el.querySelector('.who-am-i')!.textContent).toContain('Olivia · Owner');
     const nav = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     (el.querySelector('.side-foot button') as HTMLElement).click();
@@ -75,8 +75,8 @@ describe('app shell', () => {
     const registry = FEATURES.flatMap((f) => f.routes.map((r) => r.path));
     const guarded = routes.filter((r) => r.canActivate?.includes(accessGuard));
     expect(guarded.map((r) => r.path)).toEqual(registry);
-    expect(Object.keys(SCREENS).sort()).toEqual([...registry].sort());
-    for (const r of guarded) { expect(r.component).toBeTruthy(); expect(r.data!['perm']).toBeTruthy(); expect(r.runGuardsAndResolvers).toBe('always'); }
+    expect([...Object.keys(SCREENS), ...Object.keys(LAZY_SCREENS)].sort()).toEqual([...registry].sort());
+    for (const r of guarded) { expect(r.component ?? r.loadComponent).toBeTruthy(); expect(r.data!['perm']).toBeTruthy(); expect(r.runGuardsAndResolvers).toBe('always'); }
     expect(routes.filter((r) => !r.canActivate).map((r) => r.path)).toEqual(['login', 'join', 'no-access', '**']);
     expect(routes.find((r) => r.path === 'discounts/new')!.data!['perm']).toBe('discounts.manage');
     expect(routes.findIndex((r) => r.path === 'discounts/new')).toBeLessThan(routes.findIndex((r) => r.path === 'discounts/:id'));

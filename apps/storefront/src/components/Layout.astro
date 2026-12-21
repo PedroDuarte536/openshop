@@ -1,0 +1,38 @@
+---
+// Around every page: the head, the look, the header and the footer (the theme's, or those of the page builder), and the
+// script for prices, search and the cart.
+import base from "../styles/base.css?url";
+import themeCss from "../addons/theme.css?url";
+import { designCss, fontLinks, themeVars } from "@openshop/renderer";
+import * as theme from "../addons/theme.ts";
+import Slot from "../kit/Slot.astro";
+import Built from "./Built.astro";
+const { page, safe } = Astro.locals;
+const { shop } = page, look = page.theme ?? shop.theme, Around = page.bare || safe ? null : theme.layout;
+const designs = [...(page.bare ? [] : [shop.header.nodes]), ...("design" in page ? [page.design.nodes] : []), ...(page.bare ? [] : [shop.footer.nodes])];
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>{page.title}</title>
+    <meta name="os-currency" content={shop.currency.symbol} />
+    {page.noindex && <meta name="robots" content="noindex,follow" />}
+    {page.canonical && <link rel="canonical" href={page.canonical} />}
+    <Fragment set:html={fontLinks(look)} />
+    {/* What is designed comes after the styles all pages share, or it couldn't change them. */}
+    <link rel="stylesheet" href={base} />
+    {theme.styled && <link rel="stylesheet" href={themeCss} />}
+    <style is:inline set:html={themeVars(look) + designCss(...designs)}></style>
+  </head>
+  <body class:list={["os", `os-is-${page.kind}`]}>
+    {Around ? <Around {page} {shop} settings={shop.themeSettings}><Slot name="page.top" /><slot /><Slot name="page.bottom" /></Around> : <>
+      {!page.bare && <header><Built design={shop.header} /></header>}
+      <main><Slot name="page.top" /><slot /><Slot name="page.bottom" /></main>
+      {!page.bare && <footer><Built design={shop.footer} /></footer>}
+    </>}
+    {shop.preview && <p class="os-preview" role="note">Preview of <b>{shop.preview}</b>. Only you see it like this. <a href="/shop-preview/end">End the preview</a></p>}
+    <script src="../scripts/shop.ts"></script>
+  </body>
+</html>

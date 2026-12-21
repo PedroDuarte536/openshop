@@ -1,0 +1,17 @@
+---
+// What the page builder's renderer wrote, with addons' blocks and slots where it left marks.
+import { MARK, type Node } from "@openshop/renderer";
+import Slot from "../kit/Slot.astro";
+import Block from "./Block.astro";
+interface Props { html: string; nodes: Node[] }
+const { html, nodes } = Astro.props;
+const find = (list: Node[], id: string): Node | undefined => { for (const n of list) { const f = n.id === id ? n : find(n.children ?? [], id); if (f) return f; } return undefined; };
+const parts = html.split(MARK); // text, kind, name, text, kind, name, text…
+const pieces = parts.flatMap((t, i) => (i % 3 === 0 ? [{ html: t }] : i % 3 === 1 ? [{ kind: t, name: parts[i + 1] }] : []));
+---
+{pieces.map((p) => {
+  if ("html" in p) return <Fragment set:html={p.html} />;
+  if (p.kind === "slot") return <Slot name={p.name!} />;
+  const n = find(nodes, p.name!);
+  return n ? <Block id={String(n.props.block)} settings={n.props.settings as Record<string, unknown>} /> : null;
+})}

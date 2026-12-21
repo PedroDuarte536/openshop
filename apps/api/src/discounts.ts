@@ -1,17 +1,18 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { DuplicateKeyError } from "@openshop/db";
 import {
-  DiscountValidationError, discountState, generateCode, instantToLocal, isValidTimeZone, normalizeCode, normalizeDiscount,
-  offsetLabel, parseLocal, PREFIX_PATTERN, zonedToInstant, type DiscountData, type FieldError,
+  DiscountValidationError, discountState, generateCode, instantToLocal, normalizeCode, normalizeDiscount,
+  parseLocal, PREFIX_PATTERN, zonedToInstant, MAX_CODES, TAG, type DiscountData, type FieldError,
 } from "@openshop/pricing";
 import { strictValidator } from "./strict.ts";
 import { audit, queryAudit } from "./audit.ts";
 import { csvRow, LIST_TYPES, negotiate, sendList } from "./negotiate.ts";
-import { forgetSettings, getSettings, serverTimezone, zoneChanges } from "./settings.ts";
+import { getSettings } from "./settings.ts";
 import { priceItems, type PricingService } from "./pricing-service.ts";
 import { activeProfiles } from "./accounts.ts";
 import type { Db, DiscountDoc, VoucherCode } from "./types.ts";
 import { CONFIG } from "./config.ts";
+import { canonical, costTitles, costsNow, joinsOf, resting, type CostNow } from "./costs.ts";
 import type { Authorizer } from "./authorize.ts";
 import { satisfies, type Requirement } from "@openshop/iam";
 
@@ -23,8 +24,8 @@ const discountProps = {
   label: { type: "string", maxLength: 200 },
   trigger: { type: "string", maxLength: 20 },
   scope: { type: "string", maxLength: 20 },
-  audience: { type: "object", additionalProperties: false, required: ["type"], properties: { type: { type: "string", maxLength: 20 }, customerIds: idList, profileIds: idList } },
-  target: { type: "object", additionalProperties: false, required: ["type"], properties: { type: { type: "string", maxLength: 20 }, productIds: idList, categoryIds: idList } },
+  audience: { type: "object", additionalProperties: false, required: ["type"], properties: { type: { type: "string", maxLength: 20 }, customerIds: idList, profileIds: idList, exceptProfileIds: idList } },
+  target: { type: "object", additionalProperties: false, required: ["type"], properties: { type: { type: "string", maxLength: 20 }, productIds: idList, categoryIds: idList, tags: { type: "array", maxItems: 100, items: { type: "string", maxLength: 80 } } } },
   excludeProductIds: idList,
   effect: { type: "object", additionalProperties: false, required: ["type"], properties: { type: { type: "string", maxLength: 20 }, bp: { type: "integer" }, cents: { type: "integer" } } },
   conditions: { type: "object", additionalProperties: false, properties: { minSubtotalCents: nInt, minQty: nInt } },
@@ -35,7 +36,8 @@ const discountProps = {
   schedule: { type: "object", additionalProperties: false, properties: { start: { type: ["string", "null"], maxLength: 16 }, end: { type: ["string", "null"], maxLength: 16 } } },
   status: { type: "string", maxLength: 20 },
   priority: { type: "integer" },
-  combinable: { type: "boolean" },
+  together: { type: "object", additionalProperties: false, properties: { products: { type: "boolean" }, productCodes: { type: "boolean" }, costs: { type: "boolean" }, costCodes: { type: "boolean" } } },
+  groupIds: idList,
   campaign: { type: ["string", "null"], maxLength: 100 },
 } as const;
 const createSchema = { type: "object", additionalProperties: false, required: ["name", "label", "effect"], properties: discountProps } as const;
@@ -50,21 +52,16 @@ const simulateSchema = {
     items: { type: "array", minItems: 1, maxItems: CONFIG.orders.maxLines, items: { type: "object", additionalProperties: false, required: ["productId", "qty"], properties: { productId: { type: "string", maxLength: 64 }, qty: { type: "integer", minimum: 1, maximum: CONFIG.orders.maxQty } } } },
     email: { type: ["string", "null"], maxLength: 254 },
     customerId: { type: ["string", "null"], maxLength: 64 },
-    codes: { type: "array", maxItems: 1, items: { type: "string", maxLength: 64 } },
+    /** What comes on top, as if addons had added it: a tag and an amount each. */
+    costs: { type: "array", maxItems: 20, items: { type: "object", additionalProperties: false, required: ["tag", "cents"], properties: { tag: { type: "string", pattern: TAG.source }, cents: { type: "integer", minimum: 0, maximum: 100_000_000 } } } },
+    codes: { type: "array", maxItems: MAX_CODES, items: { type: "string", maxLength: 64 } },
     at: { type: ["string", "null"], maxLength: 16 },
-    selection: { type: "object", additionalProperties: false, properties: { scenario: { type: ["string", "null"], maxLength: 20 }, declined: { type: "array", maxItems: 50, items: { type: "string", maxLength: 64 } } } },
-  },
-} as const;
-const settingsSchema = {
-  type: "object", additionalProperties: false,
-  properties: {
-    timezone: { type: "string", maxLength: 64 },
-    display: { type: "object", additionalProperties: false, properties: { showOriginalPrice: { type: "boolean" }, showBadge: { type: "boolean" }, showAlternatives: { type: "boolean" } } },
+    selection: { type: "object", additionalProperties: false, properties: { scenario: { type: ["string", "null"], maxLength: 40 }, declined: { type: "array", maxItems: 50, items: { type: "string", maxLength: 64 } } } },
   },
 } as const;
 const strict = { validatorCompiler: strictValidator };
 
-const DATA_KEYS: (keyof DiscountData)[] = ["name", "label", "trigger", "scope", "audience", "target", "excludeProductIds", "effect", "conditions", "access", "perCustomer", "declinable", "limits", "schedule", "startsAt", "endsAt", "status", "priority", "combinable", "campaign"];
+const DATA_KEYS: (keyof DiscountData)[] = ["name", "label", "trigger", "scope", "audience", "target", "excludeProductIds", "effect", "conditions", "access", "perCustomer", "declinable", "limits", "schedule", "startsAt", "endsAt", "status", "priority", "together", "groupIds", "campaign"];
 const dataOf = (d: DiscountDoc): DiscountData => Object.fromEntries(DATA_KEYS.map((k) => [k, d[k]])) as unknown as DiscountData;
 
 /** Referenced products, categories, customers and profiles must exist when an offer is saved. */
@@ -81,6 +78,8 @@ async function checkRefs(db: Db, d: DiscountData): Promise<FieldError[]> {
   await missing("excludeProductIds", d.excludeProductIds, db.products);
   if (d.audience.type === "customers") await missing("audience.customerIds", d.audience.customerIds, db.customers as never);
   if (d.audience.type === "profiles") await missing("audience.profileIds", d.audience.profileIds, db.profiles as never);
+  if (d.audience.type === "everyone" && d.audience.exceptProfileIds) await missing("audience.exceptProfileIds", d.audience.exceptProfileIds, db.profiles as never);
+  await missing("groupIds", d.groupIds, db.offerGroups as never);
   return errors;
 }
 
@@ -92,15 +91,18 @@ const perm = (p: Requirement) => ({ config: { perm: p } });
 /** History of one record: allowed with that area's view permission; anything else (or everything) is owner-only. */
 const AUDIT_ENTITY: Record<string, Requirement> = {
   discount: "discounts.view", profile: "discounts.view", code: "discounts.codes", customer: "customers.view",
-  product: "catalog.view", category: "catalog.view", order: "orders.view", settings: "settings.manage",
+  product: "catalog.view", category: "catalog.view", order: "orders.view", settings: "settings.manage", cost: "discounts.view", "offer-group": "discounts.view",
 };
 
-/** Admin routes for offers, codes, the simulator and shop settings. Register inside the authenticated scope. */
+/** Admin routes for offers, codes, the simulator and the history of records. Register inside the authenticated scope. */
 export function registerDiscountAdmin(admin: FastifyInstance, { db, pricing, authz, now = Date.now }: DiscountRoutesOptions) {
   const userOf = (req: FastifyRequest) => req.userId ?? "unknown";
   const notFound = (reply: FastifyReply) => reply.code(404).send({ error: "not found" });
-  const view = async (d: DiscountDoc) => ({
+  const costs = async () => ({ now: await costsNow(db), joins: await joinsOf(db) });
+  const view = async (d: DiscountDoc, c?: { now: CostNow[]; joins: Map<string, string> }) => ({
     ...d, state: discountState({ ...d, usedCount: Number(d.usedCount) || 0 }, now()),
+    // For costs that nothing adds right now: it waits, and works again when something does.
+    ...(d.target.type === "costs" ? { resting: await (async () => { const x = c ?? (await costs()); return resting(d, x.now, x.joins); })() } : {}),
     ...(d.trigger === "code" ? { codeCount: await db.voucherCodes.count({ discountId: d.id }) } : {}),
   });
   const changed = () => pricing.invalidate();
@@ -108,7 +110,7 @@ export function registerDiscountAdmin(admin: FastifyInstance, { db, pricing, aut
   // ---- offers ----
   admin.get<{ Querystring: { state?: string; trigger?: string; q?: string; campaign?: string } }>("/api/discounts", perm("discounts.view"), async (req) => {
     const { state, trigger, q, campaign } = req.query;
-    const list = await Promise.all((await db.discounts.find(trigger === "code" || trigger === "automatic" ? { trigger } : {}, { sort: { createdAt: -1 } })).map(view));
+    const c = await costs(), list = await Promise.all((await db.discounts.find(trigger === "code" || trigger === "automatic" ? { trigger } : {}, { sort: { createdAt: -1 } })).map((d) => view(d, c)));
     const needle = (q ?? "").trim().toLowerCase();
     return list.filter((d) => (!state || d.state === state) && (!campaign || d.campaign === campaign) && (!needle || d.name.toLowerCase().includes(needle) || d.label.toLowerCase().includes(needle) || (d.campaign ?? "").toLowerCase().includes(needle)));
   });
@@ -273,7 +275,7 @@ export function registerDiscountAdmin(admin: FastifyInstance, { db, pricing, aut
   // ---- simulator: the full engine result for any cart, email, code and moment ----
   admin.post("/api/discounts/simulate", { ...perm("discounts.view"), schema: { body: simulateSchema }, ...strict }, async (req, reply) => {
     if ((req.body as { customerId?: string | null }).customerId && !(await authz.allow(req, reply, "customers.view"))) return reply;
-    const b = req.body as { items: { productId: string; qty: number }[]; email?: string | null; customerId?: string | null; codes?: string[]; at?: string | null; selection?: { scenario?: string | null; declined?: string[] } };
+    const b = req.body as { items: { productId: string; qty: number }[]; email?: string | null; customerId?: string | null; codes?: string[]; costs?: { tag: string; cents: number }[]; at?: string | null; selection?: { scenario?: string | null; declined?: string[] } };
     const { timezone } = await getSettings(db);
     if (b.at && !parseLocal(b.at)) return invalid(reply, [{ field: "at", message: "must be a date and time like 2026-12-01T10:00" }]);
     if (b.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(b.email)) return invalid(reply, [{ field: "email", message: "must be an email address" }]);
@@ -286,50 +288,9 @@ export function registerDiscountAdmin(admin: FastifyInstance, { db, pricing, aut
       const p = await activeProfiles(db, customer.id, at);
       account = { customer, profileIds: p.ids, profileLabels: p.labels };
     }
-    const q = await priceItems(db, pricing, { items: b.items, codes: b.codes, selection: { scenario: b.selection?.scenario ?? null, declined: b.selection?.declined ?? [] }, email: b.email || null, account, now: at, all: true });
-    return { at: new Date(at).toISOString(), atLocal: instantToLocal(at, timezone), timezone, result: q.result };
-  });
-
-  // ---- shop settings (time zone, display) ----
-  const settingsView = async () => {
-    const s = await getSettings(db);
-    const t = now();
-    return { timezone: s.timezone, timezoneConfirmed: s.timezoneConfirmed, display: s.display, serverTimezone: serverTimezone(), offset: offsetLabel(t, s.timezone), nowLocal: instantToLocal(t, s.timezone) };
-  };
-  admin.get("/api/settings", perm("authenticated"), settingsView);
-
-  admin.get<{ Querystring: { tz?: string } }>("/api/settings/timezone-impact", perm("settings.manage"), async (req, reply) => {
-    const tz = req.query.tz ?? "";
-    if (!isValidTimeZone(tz)) return invalid(reply, [{ field: "tz", message: "unknown time zone" }]);
-    const changes = zoneChanges(await db.discounts.find({}), tz, now());
-    return { timezone: tz, offset: offsetLabel(now(), tz), changes };
-  });
-
-  admin.patch("/api/settings", { ...perm("settings.manage"), schema: { body: settingsSchema }, ...strict }, async (req, reply) => {
-    const b = req.body as { timezone?: string; display?: Record<string, boolean> };
-    const cur = await getSettings(db);
-    if (b.timezone !== undefined && !isValidTimeZone(b.timezone)) return invalid(reply, [{ field: "timezone", message: "unknown time zone" }]);
-    const patch: Record<string, unknown> = { updatedAt: new Date(now()).toISOString(), updatedBy: userOf(req) };
-    if (b.display) patch.display = { ...cur.display, ...b.display };
-    if (b.timezone !== undefined) {
-      patch.timezone = b.timezone;
-      patch.timezoneConfirmed = true;
-      if (b.timezone !== cur.timezone) {
-        const t = now();
-        for (const c of zoneChanges(await db.discounts.find({}), b.timezone, t)) {
-          const d = (await db.discounts.get(c.id))!;
-          // Keep the stored wall-clock times consistent with the instants in the new zone.
-          const schedule = { start: instantToLocal(Date.parse(c.newStartsAt), b.timezone), end: c.newEndsAt ? instantToLocal(Date.parse(c.newEndsAt), b.timezone) : null };
-          await db.discounts.updateWhere(c.id, {}, { set: { startsAt: c.newStartsAt, endsAt: c.newEndsAt, schedule }, inc: { version: 1 } });
-          await audit(db, userOf(req), "rezone", "discount", c.id, { startsAt: d.startsAt, endsAt: d.endsAt, schedule: d.schedule }, { startsAt: c.newStartsAt, endsAt: c.newEndsAt, schedule });
-        }
-      }
-    }
-    await db.settings.update("shop", patch);
-    await audit(db, userOf(req), "update", "settings", "shop", { timezone: cur.timezone, display: cur.display }, b);
-    forgetSettings(db);
-    changed();
-    return settingsView();
+    const title = await costTitles(db), joins = await joinsOf(db);
+    const q = await priceItems(db, pricing, { items: b.items, codes: b.codes, costs: (b.costs ?? []).map((c) => ({ tag: canonical(c.tag, joins), label: title(c.tag), listCents: c.cents })), selection: { scenario: b.selection?.scenario ?? null, declined: b.selection?.declined ?? [] }, email: b.email || null, account, now: at, all: true });
+    return { at: new Date(at).toISOString(), atLocal: instantToLocal(at, timezone), timezone, result: q.result, groups: Object.fromEntries((await db.offerGroups.find({})).map((g) => [g.id, g.name])) };
   });
 
   // History of records, newest first and paged (JSON { items, next }, or CSV by the Accept header). Filters: record
@@ -347,7 +308,7 @@ export function registerDiscountAdmin(admin: FastifyInstance, { db, pricing, aut
     const r = await queryAudit(db, { entity: q.entity, entityId: q.id, action: q.action, userId: q.userId, from: iso(q.from), to: iso(q.to), before: q.before, limit: csv ? 10_000 : Math.min(Number(q.limit) || 50, 200) });
     const ids = [...new Set(r.items.map((e) => e.userId))];
     const names = new Map((ids.length ? await db.users.find({ id: { $in: ids } }) : []).map((u) => [u.id, u.status === "removed" ? `${u.name} (removed)` : u.name]));
-    const items = r.items.map((e) => ({ ...e, userName: names.get(e.userId) ?? (e.userId === "system" ? "System" : null) }));
+    const items = r.items.map((e) => ({ ...e, userName: names.get(e.userId) ?? (e.userId === "system" ? "System" : e.userId.startsWith("addon:") ? `Addon ${e.userId.slice(6)}` : null) }));
     if (csv) {
       const body = "\uFEFF" + csvRow(["time", "person", "action", "record", "record id", "before", "after"])
         + items.map((e) => csvRow([e.at, e.userName ?? e.userId, e.action, e.entity, e.entityId, e.before === undefined ? "" : JSON.stringify(e.before), e.after === undefined ? "" : JSON.stringify(e.after)])).join("");

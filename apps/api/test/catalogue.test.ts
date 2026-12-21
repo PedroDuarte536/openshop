@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { make, form } from "./catalogue-helpers.ts";
+import { make } from "./catalogue-helpers.ts";
 
 test("product fields are validated: cents, bounds, unknown fields, control characters", async () => {
   const { api, product } = await make();
@@ -103,7 +103,7 @@ test("lifecycle: visible products can only be hidden; hidden ones can be deleted
   assert.equal(stored?.active, false);
   assert.ok(!(await api("GET", "/api/products")).json().items.some((x: { id: string }) => x.id === p.id), "not in the product list");
   assert.equal((await app.inject({ url: `/shop/product/${p.id}` })).statusCode, 404);
-  assert.equal((await app.inject({ method: "POST", url: "/shop/cart/add", ...form({ productId: p.id, qty: "1" }) })).statusCode, 400);
+  assert.equal((await app.inject({ method: "POST", url: "/api/shop/cart/items", payload: { productId: p.id } })).statusCode, 409);
   const edit = await api("PATCH", `/api/products/${p.id}`, { active: true });
   assert.equal(edit.statusCode, 409);
   assert.equal(edit.json().code, "restore_first");

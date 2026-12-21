@@ -36,6 +36,7 @@ import { UI } from '../config';
           @for (r of p.rules; track r.id) {
             <div class="row-line"><a [routerLink]="['/discounts', r.id]"><b>{{ r.name }}</b></a><span>{{ r.effect }}</span><span class="pill" [class]="'pill ' + stateClass[r.state]">{{ stateLabel[r.state] }}</span></div>
           } @empty { <p class="cell-sub">No offers yet. Add one: a % off everything, a special price for some products, a voucher only members can use…</p> }
+          @if (p.excludedFrom?.length) { <p class="cell-sub">Members don't get: @for (o of p.excludedFrom; track o.id; let last = $last) { <a [routerLink]="['/discounts', o.id]">{{ o.name }}</a>{{ last ? '' : ', ' }} }</p> }
         </section>
       </div>
 

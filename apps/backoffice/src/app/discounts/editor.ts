@@ -3,21 +3,22 @@ import { FormsModule } from '@angular/forms';
 import { DatePipe } from '@angular/common';
 import { Router, RouterLink } from '@angular/router';
 import {
-  DiscountValidationError, addLocalDays, discountState, normalizeDiscount, price, toCents, zonedToInstant, formatMoney,
-  type Discount, type FieldError,
+  DiscountValidationError, addLocalDays, defaultTogether, discountState, normalizeDiscount, price, toCents, zonedToInstant, formatMoney,
+  type Discount, type FieldError, type Together,
 } from '@openshop/pricing';
-import { ApiService, AuditEntry, Category, Customer, DiscountInput, DiscountView, Profile, ProductSummary, Redemption, Settings, VoucherCode } from '../api.service';
+import { ApiService, AuditEntry, Category, Cost, Customer, DiscountInput, DiscountView, OfferGroups, Profile, ProductSummary, Redemption, Settings, VoucherCode } from '../api.service';
 import { ProductPicker } from '../shared/product-picker';
-import { PRESETS, Preset, STATE_CLASS, STATE_LABEL, city, fmtLocal, presetOf } from './ui';
+import { PRESETS, Preset, STATE_CLASS, STATE_LABEL, city, costName, fmtLocal, presetOf } from './ui';
 import { UI } from '../config';
+import { MoneyPipe, currency } from '../money';
 
 /** The editor's form: what the owner types (euros and percentages), converted to cents and basis points on save. */
 interface Form {
   name: string; label: string; campaign: string;
   trigger: 'automatic' | 'code';
-  audience: 'everyone' | 'customers' | 'profiles'; customerIds: string[]; profileIds: string[];
+  audience: 'everyone' | 'customers' | 'profiles'; customerIds: string[]; profileIds: string[]; exceptProfileIds: string[];
   requiresSignIn: boolean;
-  target: 'all' | 'products' | 'categories'; productIds: string[]; categoryIds: string[]; excludeProductIds: string[];
+  target: 'all' | 'products' | 'categories' | 'costs'; productIds: string[]; categoryIds: string[]; excludeProductIds: string[]; tags: string[];
   effectType: 'percent' | 'amountOff' | 'fixedPrice'; percent: number | null; amount: number | null;
   scope: 'line' | 'order';
   startNow: boolean; start: string;
@@ -25,16 +26,18 @@ interface Form {
   minSubtotal: number | null; minQty: number | null;
   totalUses: number | null; maxPerOrder: number | null;
   pcMaxOrders: number | null; pcMaxAmount: number | null; pcFirstOrders: number | null;
-  priority: number; combinable: boolean; declinable: boolean;
+  priority: number; declinable: boolean;
+  /** null: as it usually is for this kind of offer. */
+  together: Together | null; groupIds: string[];
   status: 'active' | 'paused' | 'archived';
 }
 const blank = (): Form => ({
-  name: '', label: '', campaign: '', trigger: 'automatic', audience: 'everyone', customerIds: [], profileIds: [], requiresSignIn: false,
-  target: 'all', productIds: [], categoryIds: [], excludeProductIds: [],
+  name: '', label: '', campaign: '', trigger: 'automatic', audience: 'everyone', customerIds: [], profileIds: [], exceptProfileIds: [], requiresSignIn: false,
+  target: 'all', productIds: [], categoryIds: [], excludeProductIds: [], tags: [],
   effectType: 'percent', percent: 10, amount: null, scope: 'line',
   startNow: true, start: '', endMode: 'never', endDay: '', end: '',
   minSubtotal: null, minQty: null, totalUses: null, maxPerOrder: null, pcMaxOrders: null, pcMaxAmount: null, pcFirstOrders: null,
-  priority: 0, combinable: false, declinable: false, status: 'active',
+  priority: 0, together: null, groupIds: [], declinable: false, status: 'active',
 });
 const cents = (eur: number | null) => (eur === null || eur === undefined || (eur as unknown) === '' ? null : Math.round(Number(eur) * 100));
 const euros = (c: number | null) => (c === null ? null : c / 100);
@@ -42,7 +45,7 @@ const num = (v: number | null) => (v === null || v === undefined || (v as unknow
 
 @Component({
   selector: 'app-discount-editor',
-  imports: [FormsModule, RouterLink, DatePipe, ProductPicker],
+  imports: [MoneyPipe, FormsModule, RouterLink, DatePipe, ProductPicker],
   template: `
     <header class="page-h">
       <div>
@@ -119,6 +122,13 @@ const num = (v: number | null) => (v === null || v === undefined || (v as unknow
             </div>
             @if (err('audience.profileIds')) { <small class="ferr">{{ err('audience.profileIds') }}</small> }
           }
+          @if (f.audience === 'everyone' && profiles().length) {
+            <details class="more except" [open]="f.exceptProfileIds.length > 0">
+              <summary>Except members of a profile ({{ f.exceptProfileIds.length }})</summary>
+              <div class="picks">@for (p of profiles(); track p.id) { <label><input type="checkbox" [checked]="f.exceptProfileIds.includes(p.id)" (change)="toggle(f.exceptProfileIds, p.id)"> {{ p.name }} <small>{{ p.activeMembers }} members</small></label> }</div>
+              <small class="note">For example: trade customers never get free delivery. It works while they are signed in: a guest can't be recognised as a member.</small>
+            </details>
+          }
           <label class="sw" [class.locked]="f.audience !== 'everyone'"><span><b>Signed-in customers only</b><small>{{ f.audience === 'everyone' ? 'Off: guests can use it too.' : 'Always on for specific customers and profiles: a typed email never unlocks their prices.' }}</small></span><input type="checkbox" name="signin" [(ngModel)]="f.requiresSignIn" [disabled]="f.audience !== 'everyone'"><i></i></label>
         </section>
 
@@ -128,7 +138,18 @@ const num = (v: number | null) => (v === null || v === undefined || (v as unknow
             <button type="button" [class.on]="f.target === 'all'" (click)="f.target = 'all'">All products</button>
             <button type="button" [class.on]="f.target === 'products'" (click)="f.target = 'products'">Specific products</button>
             <button type="button" [class.on]="f.target === 'categories'" (click)="f.target = 'categories'">Categories</button>
+            <button type="button" [class.on]="f.target === 'costs'" (click)="onCosts()">Delivery and other costs</button>
           </div>
+          @if (f.target === 'costs') {
+            <div class="picks costs">
+              @for (c of costChoices(); track c.tag) {
+                <label><input type="checkbox" [checked]="f.tags.includes(c.tag)" (change)="toggleTag(c.tag)"> <b>{{ c.title }}</b>&ngsp;<small>{{ c.options.length ? 'all of it · ' : '' }}{{ addedBy(c) }}</small></label>
+                @for (o of c.options; track o.tag) { <label class="opt"><input type="checkbox" [checked]="f.tags.includes(c.tag) || f.tags.includes(o.tag)" [disabled]="f.tags.includes(c.tag)" (change)="toggleTag(o.tag)"> {{ o.title }} @if (!o.now) { <small>not offered now</small> }</label> }
+              }
+            </div>
+            @if (err('target.tags')) { <small class="ferr">{{ err('target.tags') }}</small> }
+            <small class="note">Offers on products never touch these, and these never touch products. <a routerLink="/discounts/costs">See all costs</a></small>
+          }
           @if (f.target === 'products') {
             <div class="picker">
               <app-product-picker [(selected)]="f.productIds" placeholder="Find products by name or SKU" />
@@ -144,7 +165,7 @@ const num = (v: number | null) => (v === null || v === undefined || (v as unknow
             </div>
             @if (err('target.categoryIds')) { <small class="ferr">{{ err('target.categoryIds') }}</small> }
           }
-          @if (f.target !== 'products') {
+          @if (f.target === 'all' || f.target === 'categories') {
             <details class="more" [open]="f.excludeProductIds.length > 0">
               <summary>Exclude products ({{ f.excludeProductIds.length }})</summary>
               <app-product-picker [(selected)]="f.excludeProductIds" placeholder="Find products to exclude" />
@@ -155,26 +176,29 @@ const num = (v: number | null) => (v === null || v === undefined || (v as unknow
         <section class="card pad">
           <h3>5. The discount</h3>
           <div class="seg">
-            <button type="button" [class.on]="f.effectType === 'percent'" (click)="setEffect('percent')">% off</button>
+            @if (f.target === 'costs') { <button type="button" [class.on]="isFree()" (click)="setEffect('percent'); f.percent = 100">Free</button> }
+            <button type="button" [class.on]="f.effectType === 'percent' && !isFree()" (click)="setEffect('percent'); f.percent = isFree() ? 50 : f.percent">% off</button>
             <button type="button" [class.on]="f.effectType === 'amountOff'" (click)="setEffect('amountOff')">Amount off</button>
             <button type="button" [class.on]="f.effectType === 'fixedPrice'" (click)="setEffect('fixedPrice')">Fixed price</button>
           </div>
+          @if (!isFree()) {
           <div class="fgrid">
             @if (f.effectType === 'percent') {
               <label class="fld req"><span>Percentage</span><div class="affix suffix"><input class="inp" name="pct" type="number" min="0.01" max="100" step="0.01" [(ngModel)]="f.percent"><b>%</b></div>
                 @if (err('effect.bp')) { <small class="ferr">Enter 0.01 to 100</small> }</label>
             } @else {
-              <label class="fld req"><span>{{ f.effectType === 'fixedPrice' ? 'New price for each item' : 'Amount' }}</span><div class="affix"><b>€</b><input class="inp" name="amt" type="number" min="0" step="0.01" [(ngModel)]="f.amount"></div>
+              <label class="fld req"><span>{{ f.effectType !== 'fixedPrice' ? 'Amount' : f.target === 'costs' ? 'New price' : 'New price for each item' }}</span><div class="affix"><b>{{ cur() }}</b><input class="inp" name="amt" type="number" min="0" step="0.01" [(ngModel)]="f.amount"></div>
                 @if (err('effect.cents')) { <small class="ferr">Enter an amount</small> }</label>
             }
-            <div class="fld"><span class="lbl">Applies</span>
+            @if (f.target !== 'costs') { <div class="fld"><span class="lbl">Applies</span>
               <div class="seg small">
                 <button type="button" [class.on]="f.scope === 'line'" (click)="f.scope = 'line'">To each item</button>
                 <button type="button" [class.on]="f.scope === 'order'" [disabled]="f.effectType === 'fixedPrice'" (click)="f.scope = 'order'">Once per order</button>
               </div>
               <small>{{ f.scope === 'line' ? 'Changes the price of every matching item.' : 'Taken off the total of the matching items.' }}</small>
-            </div>
+            </div> }
           </div>
+          } @else { <p class="hint-top">Shoppers see the price crossed out, and "Free".</p> }
         </section>
 
         <section class="card pad">
@@ -204,15 +228,15 @@ const num = (v: number | null) => (v === null || v === undefined || (v as unknow
         <section class="card pad">
           <h3>7. Conditions and limits</h3>
           <div class="fgrid">
-            <label class="fld"><span>Minimum order value</span><div class="affix"><b>€</b><input class="inp" name="minSub" type="number" min="0" step="0.01" [(ngModel)]="f.minSubtotal" placeholder="None"></div><small>Of the matching items, after item discounts.</small></label>
+            <label class="fld"><span>Minimum order value</span><div class="affix"><b>{{ cur() }}</b><input class="inp" name="minSub" type="number" min="0" step="0.01" [(ngModel)]="f.minSubtotal" placeholder="None"></div><small>{{ f.target === 'costs' ? 'Of all products, after their offers. Delivery and other costs never count.' : 'Of the matching items, after item discounts.' }}</small></label>
             <label class="fld"><span>Minimum quantity</span><input class="inp" name="minQty" type="number" min="1" step="1" [(ngModel)]="f.minQty" placeholder="None"></label>
             <label class="fld"><span>Total uses (all customers)</span><input class="inp" name="total" type="number" min="1" step="1" [(ngModel)]="f.totalUses" placeholder="Unlimited"></label>
-            <label class="fld"><span>Maximum discount per order</span><div class="affix"><b>€</b><input class="inp" name="maxOrder" type="number" min="0.01" step="0.01" [(ngModel)]="f.maxPerOrder" placeholder="No cap"></div></label>
+            <label class="fld"><span>Maximum discount per order</span><div class="affix"><b>{{ cur() }}</b><input class="inp" name="maxOrder" type="number" min="0.01" step="0.01" [(ngModel)]="f.maxPerOrder" placeholder="No cap"></div></label>
           </div>
           <h4>Per customer</h4>
           <div class="fgrid three">
             <label class="fld"><span>Purchases with this offer</span><input class="inp" name="pcOrders" type="number" min="1" step="1" [(ngModel)]="f.pcMaxOrders" placeholder="Unlimited"><small>e.g. 1 = once per customer</small></label>
-            <label class="fld"><span>Total discount across purchases</span><div class="affix"><b>€</b><input class="inp" name="pcAmount" type="number" min="0.01" step="0.01" [(ngModel)]="f.pcMaxAmount" placeholder="No cap"></div><small>When less is left, the rest is applied.</small></label>
+            <label class="fld"><span>Total discount across purchases</span><div class="affix"><b>{{ cur() }}</b><input class="inp" name="pcAmount" type="number" min="0.01" step="0.01" [(ngModel)]="f.pcMaxAmount" placeholder="No cap"></div><small>When less is left, the rest is applied.</small></label>
             <label class="fld"><span>Only for the customer's first</span><div class="affix suffix"><input class="inp" name="pcFirst" type="number" min="1" step="1" [(ngModel)]="f.pcFirstOrders" placeholder="Any"><b>orders</b></div><small>1 = first order only. Cancelled orders don't count.</small></label>
           </div>
           @if (limited() && !f.requiresSignIn) {
@@ -221,12 +245,15 @@ const num = (v: number | null) => (v === null || v === undefined || (v as unknow
         </section>
 
         <section class="card pad">
-          <h3>8. Combining</h3>
-          @if (f.trigger === 'code') {
-            <label class="sw"><span><b>Can be combined with automatic offers</b><small>Off: shoppers choose between this code and the automatic offers (both totals are shown, the best is preselected).</small></span><input type="checkbox" name="comb" [(ngModel)]="f.combinable"><i></i></label>
-          } @else {
-            <p class="hint-top">Each item gets its single best price. At most one “once per order” automatic offer applies (the biggest).</p>
+          <h3>8. Together with other offers</h3>
+          <p class="hint-top">Can be on the same order as:</p>
+          <div class="picks together">@for (t of togetherRows; track t.key) { <label><input type="checkbox" [name]="'t-' + t.key" [checked]="together()[t.key]" (change)="setTogether(t.key)"> {{ t.label }}</label> }</div>
+          <small class="note">Two offers go together when both allow it. When they don't, the shopper gets the best price and can choose the other. {{ f.target === 'costs' ? 'A cost gets its single best offer.' : 'Each item always gets its single best price, and an order at most one automatic “once per order” offer.' }}</small>
+          <h4>Only one of these</h4>
+          @if (groups()?.items?.length) {
+            <div class="picks">@for (g of groups()!.items; track g.id) { <label><input type="checkbox" [checked]="f.groupIds.includes(g.id)" (change)="toggle(f.groupIds, g.id)"> {{ g.name }} <small>{{ inGroup(g.id) }}</small></label> }</div>
           }
+          <small class="note">Offers in the same group never apply to the same order. <a routerLink="/discounts/groups">{{ groups()?.items?.length ? 'See the groups' : 'Make a group' }}</a></small>
           <label class="sw"><span><b>Shoppers can save it for later</b><small>For offers with per-customer limits: shoppers can choose not to use it on this order.</small></span><input type="checkbox" name="decl" [(ngModel)]="f.declinable"><i></i></label>
           <label class="fld narrow"><span>Priority</span><input class="inp" name="prio" type="number" min="0" max="1000" step="1" [(ngModel)]="f.priority"><small>Only breaks ties between equal prices. Higher wins.</small></label>
         </section>
@@ -251,6 +278,7 @@ const num = (v: number | null) => (v === null || v === undefined || (v as unknow
         <section class="card pad sticky">
           <h3>Preview</h3>
           <p class="cell-sub">{{ previewNote() }}</p>
+          @if (tooMany(); as c) { <p class="warn-box">A cart could have more than {{ c.most }} combinations of your offers now. The {{ c.most }} most promising are compared, so the best price isn't certain. <a routerLink="/discounts/groups">See the groups</a></p> }
           @if (preview().rows.length) {
             <table class="tbl mini">
               <tbody>
@@ -310,7 +338,7 @@ const num = (v: number | null) => (v === null || v === undefined || (v as unknow
             <thead><tr><th>Date</th><th>Customer</th><th>Code</th><th class="num">Discount</th><th class="num">Order total</th><th>State</th></tr></thead>
             <tbody>
               @for (r of redemptions().slice(0, 20); track r.orderId) {
-                <tr><td class="cell-sub">{{ r.at | date: 'd MMM y, HH:mm' }}</td><td>{{ r.customerEmail }}</td><td class="mono">{{ r.code ?? '—' }}</td><td class="num">€{{ r.amount.toFixed(2) }}</td><td class="num">@if (r.orderTotal !== null) { €{{ r.orderTotal.toFixed(2) }} }</td>
+                <tr><td class="cell-sub">{{ r.at | date: 'd MMM y, HH:mm' }}</td><td>{{ r.customerEmail }}</td><td class="mono">{{ r.code ?? '—' }}</td><td class="num">{{ r.amount | money }}</td><td class="num">@if (r.orderTotal !== null) { {{ r.orderTotal | money }} }</td>
                   <td><span class="pill" [class.ok]="r.state === 'used'">{{ r.state === 'used' ? 'Used' : 'Released (cancelled)' }}</span></td></tr>
               }
             </tbody>
@@ -327,8 +355,10 @@ const num = (v: number | null) => (v === null || v === undefined || (v as unknow
       </section>
     }
     }`,
+  styles: `.picks .opt{padding-left:30px}.together,.costs{max-height:none}.costs{grid-template-columns:1fr}.together{grid-template-columns:1fr 1fr}.note{display:block;color:var(--mut);margin:2px 0 14px}`,
 })
 export class DiscountEditor {
+  cur = currency;
   private api = inject(ApiService);
   private router = inject(Router);
   id = input<string>();
@@ -347,8 +377,12 @@ export class DiscountEditor {
   attempted = signal(false);
   cq = signal('');
   customers = signal<Customer[]>([]); profiles = signal<Profile[]>([]);
-  /** Preselect from a customer, profile or product page: /discounts/new?customer=..., ?profile=... or ?product=... */
-  customer = input<string>(); profile = input<string>(); product = input<string>();
+  costs = signal<Cost[]>([]); groups = signal<OfferGroups | null>(null);
+  tooMany = computed(() => { const c = this.groups()?.combinations; return c && c.worst > c.most ? c : null; });
+  /** Delivery can always be chosen: an offer on it can be ready before the addon that delivers. */
+  costChoices = computed<Cost[]>(() => { const list = this.costs().filter((c) => !c.joinedTo); return list.some((c) => c.tag === 'delivery') ? list : [{ tag: 'delivery', title: 'Delivery', addedBy: [], lastAddedBy: null, joinedTo: null, offers: [], last30: { orders: 0, amount: 0, given: 0 }, options: [] }, ...list]; });
+  /** Preselect from a customer, profile or product page: /discounts/new?customer=..., ?profile=..., ?product=... or ?cost=... */
+  customer = input<string>(); profile = input<string>(); product = input<string>(); cost = input<string>();
   filteredCustomers = computed(() => { const q = this.cq().trim().toLowerCase(); return this.customers().filter((c) => !q || c.email.includes(q) || c.name.toLowerCase().includes(q)).slice(0, 100); });
   codes = signal<VoucherCode[]>([]); codesTotal = signal(0); codeError = signal(''); newCode = ''; genCount = 10; genPrefix = '';
   redemptions = signal<Redemption[]>([]); history = signal<AuditEntry[]>([]); historyNext = signal<string | null>(null);
@@ -367,6 +401,8 @@ export class DiscountEditor {
     this.api.categories().subscribe((c) => this.categories.set(c));
     if (this.canCustomers) this.api.customers().subscribe((c) => this.customers.set(c));
     this.api.profiles().subscribe((p) => this.profiles.set(p));
+    this.api.costs().subscribe((c) => this.costs.set(c));
+    this.loadGroups();
     // Reload whenever the route's id changes (e.g. after "Duplicate", which opens the copy in the same editor).
     effect(() => {
       const id = this.id();
@@ -384,6 +420,8 @@ export class DiscountEditor {
         const customer = this.customer(), profile = this.profile();
         if (customer) { this.choose('client'); this.f.customerIds = [customer]; }
         if (profile) { this.choose('profile'); this.f.profileIds = [profile]; }
+        const cost = this.cost();
+        if (cost && /^[a-z][a-z0-9-]{0,29}(\.[a-z0-9-]{1,40})?$/.test(cost)) { this.choose('cost'); this.f.tags = [cost]; }
         const product = this.product();
         if (product && /^[A-Za-z0-9_-]{1,64}$/.test(product)) { this.choose('product'); this.f.target = 'products'; this.f.productIds = [product]; }
         this.loading.set(false); return;
@@ -403,14 +441,15 @@ export class DiscountEditor {
     this.f = {
       name: d.name, label: d.label, campaign: d.campaign ?? '', trigger: d.trigger, audience: d.audience.type, requiresSignIn: d.access.requiresSignIn,
       customerIds: d.audience.type === 'customers' ? [...d.audience.customerIds] : [], profileIds: d.audience.type === 'profiles' ? [...d.audience.profileIds] : [],
+      exceptProfileIds: d.audience.type === 'everyone' ? [...(d.audience.exceptProfileIds ?? [])] : [],
       target: d.target.type, productIds: d.target.type === 'products' ? [...d.target.productIds] : [], categoryIds: d.target.type === 'categories' ? [...d.target.categoryIds] : [],
-      excludeProductIds: [...d.excludeProductIds],
+      excludeProductIds: [...d.excludeProductIds], tags: d.target.type === 'costs' ? [...d.target.tags] : [],
       effectType: d.effect.type, percent: d.effect.type === 'percent' ? d.effect.bp / 100 : null, amount: d.effect.type !== 'percent' ? d.effect.cents / 100 : null, scope: d.scope,
       startNow: false, start: d.schedule.start,
       endMode: !end ? 'never' : isMidnight ? 'day' : 'exact', endDay: isMidnight ? addLocalDays(end!, -1).slice(0, 10) : '', end: end ?? '',
       minSubtotal: euros(d.conditions.minSubtotalCents), minQty: d.conditions.minQty, totalUses: d.limits.totalUses, maxPerOrder: euros(d.limits.maxDiscountPerOrderCents),
       pcMaxOrders: d.perCustomer.maxOrders, pcMaxAmount: euros(d.perCustomer.maxAmountCents), pcFirstOrders: d.perCustomer.firstOrders,
-      priority: d.priority, combinable: d.combinable, declinable: d.declinable, status: d.status,
+      priority: d.priority, together: { ...d.together }, groupIds: [...d.groupIds], declinable: d.declinable, status: d.status,
     };
     if (d.trigger === 'code' && this.canCodes) this.loadCodes(true);
     if (this.canRedemptions) this.api.redemptions(d.id).subscribe((r) => this.redemptions.set(r.items));
@@ -421,14 +460,26 @@ export class DiscountEditor {
     this.f.audience = a;
     if (a !== 'everyone') this.f.requiresSignIn = true;
   }
+  private loadGroups() { this.api.offerGroups().subscribe((g) => this.groups.set(g)); }
+  togetherRows: { key: keyof Together; label: string }[] = [{ key: 'products', label: 'Offers on products' }, { key: 'productCodes', label: 'Discount codes for products' }, { key: 'costs', label: 'Offers on delivery and other costs' }, { key: 'costCodes', label: 'Discount codes for delivery and other costs' }];
+  together = (): Together => this.f.together ?? defaultTogether({ trigger: this.f.trigger, target: this.f.target === 'costs' ? { type: 'costs', tags: [] } : { type: 'all' } });
+  setTogether(k: keyof Together) { const t = this.together(); this.f.together = { ...t, [k]: !t[k] }; }
+  inGroup(id: string) { const own = this.current()?.id, names = this.groups()?.items.find((g) => g.id === id)?.offers.filter((o) => o.id !== own).map((o) => o.name) ?? []; return names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', '); }
+  addedBy = (c: Cost) => c.addedBy.map((a) => a.name).join(', ') || 'nothing adds it now';
+  onCosts() { this.f.target = 'costs'; this.f.scope = 'line'; if (!this.f.tags.length && this.costChoices().length === 1) this.f.tags = [this.costChoices()[0].tag]; if (this.isNew() && this.f.effectType === 'percent' && this.f.percent === 10) this.f.percent = 100; }
+  /** All of a cost includes its options. */
+  toggleTag(tag: string) { this.toggle(this.f.tags, tag); if (this.f.tags.includes(tag)) this.f.tags = this.f.tags.filter((t) => !t.startsWith(`${tag}.`)); }
+  isFree = () => this.f.target === 'costs' && this.f.effectType === 'percent' && Number(this.f.percent) === 100;
   customerName(id: string) { return this.customers().find((c) => c.id === id)?.name ?? (this.canCustomers ? 'Unknown customer' : 'A customer'); }
   choose(p: Preset) {
     this.selectedPreset.set(p);
     if (p === 'client') this.setAudience('customers');
     else if (p === 'profile') this.setAudience('profiles');
     else if (this.f.audience !== 'everyone') { this.f.audience = 'everyone'; this.f.requiresSignIn = false; }
-    if (p === 'voucher') { this.f.trigger = 'code'; if (this.f.scope === 'line' && this.f.effectType !== 'fixedPrice' && this.isNew()) this.f.scope = 'order'; }
+    if (p === 'voucher') { this.f.trigger = 'code'; if (this.f.scope === 'line' && this.f.effectType !== 'fixedPrice' && this.f.target !== 'costs' && this.isNew()) this.f.scope = 'order'; }
     else { this.f.trigger = 'automatic'; }
+    if (p === 'cost') this.onCosts();
+    else if (this.f.target === 'costs' && (p === 'product' || p === 'shop')) { this.f.target = 'all'; if (this.isFree() || Number(this.f.percent) === 100) this.f.percent = 10; }
     if (p === 'product' && this.f.target === 'all') this.f.target = 'products';
     if (p === 'shop' && this.f.target === 'products') this.f.target = 'all';
   }
@@ -461,16 +512,16 @@ export class DiscountEditor {
     const end = f.endMode === 'never' ? null : f.endMode === 'day' ? (f.endDay ? addLocalDays(`${f.endDay}T00:00`, 1) : '') : f.end || '';
     return {
       name: f.name.trim(), label: f.label.trim(), campaign: f.campaign.trim() || null,
-      trigger: f.trigger, scope: f.effectType === 'fixedPrice' ? 'line' : f.scope,
-      audience: f.audience === 'customers' ? { type: 'customers', customerIds: [...f.customerIds] } : f.audience === 'profiles' ? { type: 'profiles', profileIds: [...f.profileIds] } : { type: 'everyone' },
+      trigger: f.trigger, scope: f.effectType === 'fixedPrice' || f.target === 'costs' ? 'line' : f.scope,
+      audience: f.audience === 'customers' ? { type: 'customers', customerIds: [...f.customerIds] } : f.audience === 'profiles' ? { type: 'profiles', profileIds: [...f.profileIds] } : { type: 'everyone', ...(f.exceptProfileIds.length ? { exceptProfileIds: [...f.exceptProfileIds] } : {}) },
       access: { requiresSignIn: f.audience !== 'everyone' || f.requiresSignIn },
-      target: f.target === 'all' ? { type: 'all' } : f.target === 'products' ? { type: 'products', productIds: [...f.productIds] } : { type: 'categories', categoryIds: [...f.categoryIds] },
-      excludeProductIds: f.target === 'products' ? [] : [...f.excludeProductIds],
+      target: f.target === 'all' ? { type: 'all' } : f.target === 'products' ? { type: 'products', productIds: [...f.productIds] } : f.target === 'costs' ? { type: 'costs', tags: [...f.tags] } : { type: 'categories', categoryIds: [...f.categoryIds] },
+      excludeProductIds: f.target === 'products' || f.target === 'costs' ? [] : [...f.excludeProductIds],
       effect: effect as DiscountInput['effect'],
       conditions: { minSubtotalCents: cents(f.minSubtotal), minQty: num(f.minQty) },
       limits: { totalUses: num(f.totalUses), maxDiscountPerOrderCents: cents(f.maxPerOrder) },
       perCustomer: { maxOrders: num(f.pcMaxOrders), maxAmountCents: cents(f.pcMaxAmount), firstOrders: num(f.pcFirstOrders) },
-      declinable: f.declinable, combinable: f.trigger === 'code' ? f.combinable : false, priority: num(f.priority) ?? 0,
+      declinable: f.declinable, together: this.together(), groupIds: [...f.groupIds], priority: num(f.priority) ?? 0,
       schedule: { start: this.isNew() && f.startNow ? null : f.start || '', end },
       status: f.status,
     };
@@ -485,6 +536,7 @@ export class DiscountEditor {
   previewNote() {
     const v = this.validate();
     if (!v.ok) return 'Complete the form to see a preview.';
+    if (v.data.target.type === 'costs') return 'What a cost would become, with only this offer applied:';
     return v.data.scope === 'order' ? 'A sample order with matching products, with only this offer applied:' : 'Matching products with only this offer applied:';
   }
 
@@ -494,21 +546,29 @@ export class DiscountEditor {
     const out = { rows: [] as { name: string; list: string; now: string }[], warnings: [] as string[], notes: [] as string[] };
     if (!v.ok) return out;
     const d = v.data, now = Date.now();
-    this.ensurePool(d.target);
-    const matching = this.products().filter((p) => p.active && !p.deleted && !d.excludeProductIds.includes(p.id) && (d.target.type === 'all' || (d.target.type === 'products' ? d.target.productIds.includes(p.id) : !!p.categoryId && d.target.categoryIds.includes(p.categoryId))));
+    if (d.target.type !== 'costs') this.ensurePool(d.target);
+    const matching = this.products().filter((p) => p.active && !p.deleted && !d.excludeProductIds.includes(p.id) && (d.target.type === 'all' || (d.target.type === 'products' ? d.target.productIds.includes(p.id) : d.target.type === 'categories' && !!p.categoryId && d.target.categoryIds.includes(p.categoryId))));
     // The preview shows what the offer does to prices, for anyone it is meant for.
     const draft: Discount = { ...d, id: 'draft', usedCount: 0, status: 'active', startsAt: new Date(0).toISOString(), endsAt: null, trigger: 'automatic', conditions: { minSubtotalCents: null, minQty: null }, audience: { type: 'everyone' }, access: { requiresSignIn: false } };
     const sample = matching.slice(0, 5);
     const run = (items: ProductSummary[]) => price({ now, lines: items.map((p) => ({ productId: p.id, categoryId: p.categoryId ?? null, listCents: toCents(p.price), qty: 1, name: p.name })), shopper: { identityId: null, customerId: null, signedIn: true, profileIds: [] }, discounts: [draft] });
-    if (d.scope === 'line') {
+    if (d.target.type === 'costs') {
+      const [tag] = d.target.tags;
+      for (const listCents of [490, 990]) {
+        const r = price({ now, lines: [{ productId: 'p', categoryId: null, listCents: 100_000, qty: 1 }], costs: [{ tag, label: '', listCents }], shopper: { identityId: null, customerId: null, signedIn: true, profileIds: [] }, discounts: [draft] });
+        out.rows.push({ name: costName(tag, this.costs()), list: formatMoney(listCents), now: r.costsCents ? formatMoney(r.costsCents) : 'Free' });
+      }
+      if (this.current()?.resting && this.current()?.status === 'active') out.notes.push('Resting: nothing adds this cost to orders now. It works as soon as an addon does.');
+      if (d.trigger === 'automatic' && d.conditions.minSubtotalCents) out.notes.push('The cart tells shoppers how much is missing.');
+    } else if (d.scope === 'line') {
       for (const p of sample) { const r = run([p]); out.rows.push({ name: p.name, list: formatMoney(r.subtotalCents), now: formatMoney(r.totalCents) }); }
     } else if (sample.length) {
       const r = run(sample.slice(0, 3));
       out.rows.push({ name: `Order of ${Math.min(sample.length, 3)} items`, list: formatMoney(r.subtotalCents), now: formatMoney(r.totalCents) });
     }
-    if (!matching.length) out.warnings.push('No visible products match right now.');
-    if (d.effect.type === 'percent' && d.effect.bp > 5000) out.warnings.push('More than half off. Double-check the percentage.');
-    if (d.effect.type === 'fixedPrice') {
+    if (!matching.length && d.target.type !== 'costs') out.warnings.push('No visible products match right now.');
+    if (d.effect.type === 'percent' && d.effect.bp > 5000 && d.target.type !== 'costs') out.warnings.push('More than half off. Double-check the percentage.');
+    if (d.effect.type === 'fixedPrice' && d.target.type !== 'costs') {
       const fixed = d.effect.cents;
       const above = matching.filter((p) => toCents(p.price) <= fixed).length;
       if (above) out.notes.push(`${above} matching ${above === 1 ? 'product already costs' : 'products already cost'} ${formatMoney(fixed)} or less; ${above === 1 ? 'its' : 'their'} price won't change (a fixed price never raises a price).`);
@@ -556,7 +616,7 @@ export class DiscountEditor {
       next: (d) => {
         this.saving.set(false);
         if (!cur) { this.router.navigate(['/discounts', d.id]); return; }
-        this.loadOffer(d); this.saved.set(true);
+        this.loadOffer(d); this.saved.set(true); this.loadGroups();
       },
       error: (e) => {
         this.saving.set(false);

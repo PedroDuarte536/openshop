@@ -7,20 +7,21 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
-import { SqliteDataStore } from "@openshop/db";
+import { intercepted, memoryStore } from "./store.ts";
 import { buildApp } from "../src/app.ts";
 import { createSudo, ensureAdmin, hashPassword, signToken, verifyPassword } from "../src/auth.ts";
 import { migrateIam } from "../src/migrations.ts";
 import { createAggregator, pruneActivity, queryActivity, recordActivity } from "../src/activity.ts";
 import { createAuthorizer } from "../src/authorize.ts";
 import { openDb, type User } from "../src/types.ts";
+import { linkApi } from "./shop-helpers.ts";
 
 const SECRET = "iam-secret";
 const OWNER = "owner@shop.test", PW = "owner-password-1";
 type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 
 async function make() {
-  const store = new SqliteDataStore(":memory:");
+  const store = memoryStore();
   const db = openDb(store);
   await ensureAdmin(db, OWNER, PW);
   const app = buildApp(store, { authSecret: SECRET, uploadDir: mkdtempSync(join(tmpdir(), "up-")) });
@@ -310,13 +311,13 @@ test("password policies: owner-only settings with bounds; applied to staff joins
   // customer page: rules come from the customer policy
   const cust = (await c.owner("POST", "/api/customers", { email: "jonas@b.test", name: "Jonas" })).json();
   const link = (await c.owner("POST", `/api/customers/${cust.id}/links`, { purpose: "activate" })).json();
-  const page = await c.app.inject({ method: "GET", url: link.path });
-  assert.match(page.body, /At least 12 characters/);
-  assert.match(page.body, /minlength="12"/);
-  const form = (o: Record<string, string>) => ({ payload: new URLSearchParams(o).toString(), headers: { "content-type": "application/x-www-form-urlencoded" } });
-  assert.equal((await c.app.inject({ method: "POST", url: link.path, ...form({ password: "jonas-secret-pw", confirm: "jonas-secret-pw" }) })).statusCode, 400, "contains the email");
-  assert.match((await c.app.inject({ method: "POST", url: link.path, ...form({ password: "letmein2024!!", confirm: "letmein2024!!" }) })).body, /too common/);
-  assert.equal((await c.app.inject({ method: "POST", url: link.path, ...form({ password: "dune-ceramics-22", confirm: "dune-ceramics-22" }) })).statusCode, 303);
+  const api = linkApi(link.path), use = (password: string) => c.app.inject({ method: "POST", url: api, payload: { password } });
+  const shown = (await c.app.inject({ method: "GET", url: api })).json();
+  assert.ok(shown.rules.includes("At least 12 characters"));
+  assert.equal(shown.minLength, 12);
+  assert.equal((await use("jonas-secret-pw")).statusCode, 400, "contains the email");
+  assert.match((await use("letmein2024!!")).body, /too common/);
+  assert.equal((await use("dune-ceramics-22")).statusCode, 200);
 });
 
 test("enforce at next sign-in: a password that no longer meets the policy must be changed before anything else", async () => {
@@ -391,7 +392,7 @@ test("activity: query by kind, person, IP, text and time, newest first with a cu
 });
 
 test("activity: 401 floods are aggregated per minute and capped; old events are pruned; a failed log write never fails the request", async () => {
-  const store = new SqliteDataStore(":memory:");
+  const store = memoryStore();
   const db = openDb(store);
   const agg = createAggregator(db, 5);
   const at = new Date("2026-03-01T10:00:30Z");
@@ -428,7 +429,7 @@ test("lowering retention prunes at once", async () => {
 });
 
 test("boot check: an admin route without a declared permission stops the server from starting", async () => {
-  const db = openDb(new SqliteDataStore(":memory:"));
+  const db = openDb(memoryStore());
   const authz = createAuthorizer(db, "s", createAggregator(db));
   const app = Fastify();
   app.register(async (admin) => {
@@ -440,7 +441,7 @@ test("boot check: an admin route without a declared permission stops the server 
 
 test("migration: one legacy user becomes the owner; several keep full access through a migrated group; idempotent", async () => {
   const legacy = async (emails: string[]) => {
-    const db = openDb(new SqliteDataStore(":memory:"));
+    const db = openDb(memoryStore());
     for (const e of emails) await db.users.insert({ email: e, passwordHash: await hashPassword("pw-123456") } as unknown as User);
     return db;
   };
@@ -470,7 +471,7 @@ test("migration: one legacy user becomes the owner; several keep full access thr
     await migrateIam(noMatch, { adminEmail: "nobody@shop.test" });
     assert.match(warned, /x@shop\.test became the owner/);
     // through the app: an old pre-upgrade token is refused and the old password still works
-    const store = new SqliteDataStore(":memory:");
+    const store = memoryStore();
     const db = openDb(store);
     await db.users.insert({ email: "old@shop.test", passwordHash: await hashPassword("pw-123456") } as unknown as User);
     const app = buildApp(store, { authSecret: SECRET });
@@ -481,7 +482,7 @@ test("migration: one legacy user becomes the owner; several keep full access thr
 });
 
 test("ADMIN_PASSWORD is fenced to the owner: creates on first run, resets only the owner's password, never a second owner", async () => {
-  const db = openDb(new SqliteDataStore(":memory:"));
+  const db = openDb(memoryStore());
   assert.equal(await ensureAdmin(db, "Owner@Shop.test", "first-password-1"), "created");
   assert.equal(await ensureAdmin(db, "owner@shop.test", "first-password-1"), "unchanged");
   const before = (await db.users.find({ sudo: true }))[0].sessionVersion;
@@ -490,7 +491,7 @@ test("ADMIN_PASSWORD is fenced to the owner: creates on first run, resets only t
   const warn = console.warn; console.warn = () => {};
   try { assert.equal(await ensureAdmin(db, "intruder@shop.test", "x-password-123"), "ignored"); } finally { console.warn = warn; }
   assert.equal(await db.users.count(), 1);
-  const legacyDb = openDb(new SqliteDataStore(":memory:"));
+  const legacyDb = openDb(memoryStore());
   await legacyDb.users.insert({ email: "a@b.c", passwordHash: "x" } as unknown as User);
   await assert.rejects(() => ensureAdmin(legacyDb, "a@b.c", "pw"), /migrateIam first/);
   await createSudo(db, "second@shop.test", "pw-123456789"); // direct call (first-run path in main.ts) reserves its email
@@ -522,7 +523,7 @@ test("team CSV: one row per member with status, groups and effective permissions
 });
 
 test("activity search pages through batches: matches beyond the first 500 rows are found, and a scan cap returns a cursor", async () => {
-  const db = openDb(new SqliteDataStore(":memory:"));
+  const db = openDb(memoryStore());
   const t0 = Date.parse("2026-05-01T00:00:00Z");
   for (let i = 0; i < 1300; i++) await recordActivity(db, "page_view", { userId: "u", path: i % 400 === 0 ? `/needle/${i}` : `/products/${i}` }, undefined, new Date(t0 + i * 1000));
   const all = await queryActivity(db, { q: "needle", limit: 10 });
@@ -625,18 +626,16 @@ test("size caps bound what an owner session can create: 200 staff, 50 groups", a
 });
 
 test("a failed invitation rolls back (the email is free again); absolute links with BACKOFFICE_URL", async () => {
-  const store = new SqliteDataStore(":memory:");
+  let fail = false;
+  const store = intercepted(memoryStore(), (c, m) => { if (!fail || c !== "users" || m !== "insert") return undefined; fail = false; return Promise.reject(new Error("disk full")); });
   await ensureAdmin(openDb(store), OWNER, PW);
   const app = buildApp(store, { authSecret: SECRET, backofficeUrl: "https://admin.shop.test" });
   const token = (await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: OWNER, password: PW } })).json().token;
   const invite = () => app.inject({ method: "POST", url: "/api/staff", headers: { authorization: `Bearer ${token}` }, payload: { email: "lena@shop.test", name: "Lena" } });
-  // make the next insert into "users" fail once
-  const probe = openDb(store).users as unknown as { table: string; insert: (d: object) => Promise<unknown> };
-  const proto = Object.getPrototypeOf(probe) as { insert: (this: { table: string }, d: object) => Promise<unknown> };
-  const original = proto.insert;
-  let fail = true;
-  proto.insert = function (d) { if (this.table === "users" && fail) { fail = false; throw new Error("disk full"); } return original.call(this, d); };
-  try { assert.equal((await invite()).statusCode, 500); } finally { proto.insert = original; }
+  // the next insert into "users" fails, once
+  fail = true;
+  const failed = await invite();
+  assert.deepEqual([failed.statusCode, failed.json()], [500, { error: "Something went wrong on the server. Please try again.", code: "internal" }], "the reason is only in the server's log");
   assert.equal(await openDb(store).staffEmails.get("lena@shop.test"), null, "the email reservation was released");
   const ok = await invite();
   assert.equal(ok.statusCode, 201, "so the invitation can be retried");

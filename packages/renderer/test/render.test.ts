@@ -115,10 +115,10 @@ test("system pages render with sample data in the editor and real data when give
   const prod = SYSTEM_PAGES.find((p) => p.key === "product")!;
   const sample = renderPage({ title: "t", nodes: prod.build() }, { editor: true });
   assert.match(sample, /Linen mug/);
-  assert.match(sample, /action="\/shop\/cart\/add"/);
+  assert.match(sample, /data-os-add="/);
   const real = renderPage({ title: "t", nodes: prod.build() }, { products: () => [], context: { product: { id: "p1", name: "<b>Real</b> cup", price: 9.5, stock: 3, description: "Nice", images: [] } } });
   assert.match(real, /&lt;b&gt;Real&lt;\/b&gt; cup/);
-  assert.match(real, /name="productId" value="p1"/);
+  assert.match(real, /data-os-add="p1"/);
   assert.doesNotMatch(real, /Linen mug/);
   assert.doesNotMatch(real, /data-node/);
   const none = renderPage({ title: "t", nodes: prod.build() }); // normal page: no product context, widgets render nothing

@@ -1,0 +1,8 @@
+---
+import Built from "../components/Built.astro";
+import Page from "../components/Page.astro";
+import Slot from "../kit/Slot.astro";
+import type { PageOf } from "../lib/data.ts";
+const page = Astro.locals.page as PageOf<"product">;
+---
+<Page as="product"><Built design={page.design} /><Slot name="product.bottom" /></Page>

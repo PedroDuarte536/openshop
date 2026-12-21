@@ -1,0 +1,56 @@
+/* The owner's colours, font and corners are variables (--primary, --text, --bg, --surface, --accent, --radius, --font-head,
+   --font-body, --muted, --line), so they work here too. */
+.nord { display: grid; grid-template-columns: 250px minmax(0, 1fr); min-height: 100vh; }
+.nord-menu { position: sticky; top: 0; height: 100vh; overflow: auto; padding: 36px 28px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.nord-name { font-family: var(--font-head); font-size: 1.7rem; line-height: 1.1; color: var(--text); text-decoration: none; }
+.nord-claim { margin: 4px 0 28px; color: var(--muted); font-size: 0.9rem; }
+.nord-menu nav { display: grid; gap: 2px; margin-bottom: 28px; }
+.nord-menu nav a, .nord-tools > a { color: var(--text); text-decoration: none; padding: 5px 0; }
+.nord-menu nav a:hover, .nord-menu nav a[aria-current] { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 5px; }
+.nord-menu nav a[aria-current] { font-weight: 600; }
+.nord-tools { margin-top: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; justify-items: start; }
+.nord-tools .os-search { width: 100%; }
+.nord-tools .os-search input { flex: 1; width: 0; min-width: 0; padding: 0.55em 0.8em; }
+.nord-tools .os-search .os-btn { padding: 0.55em 0.9em; }
+.nord-tools .os-cartl { padding-inline: 0; }
+.nord-body { min-width: 0; }
+.nord--top { display: block; }
+.nord--top .nord-menu { position: static; height: auto; flex-flow: row wrap; align-items: baseline; gap: 8px 28px; border-right: 0; border-bottom: 1px solid var(--line); padding: 20px 5vw; }
+.nord--top .nord-claim, .nord--top .nord-menu nav { margin: 0; }
+.nord--top .nord-menu nav, .nord--top .nord-tools { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: baseline; }
+.nord--top .nord-tools { margin: 0 0 0 auto; }
+.nord--top .nord-tools .os-search { width: auto; }
+.nord--top .nord-tools .os-search input { width: 10em; }
+
+.nord-title { padding: 9vh 5vw 4vh; display: flex; align-items: baseline; gap: 24px; flex-wrap: wrap; }
+.nord-title h1 { margin: 0; font-family: var(--font-head); font-weight: 500; font-size: clamp(2.4rem, 6vw, 5rem); line-height: 1; letter-spacing: -0.02em; }
+.nord-title p { margin: 0; color: var(--muted); }
+.nord-list { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 40px; padding: 0 5vw 10vh; align-items: start; }
+.nord-list .os-rbar { margin-bottom: 24px; }
+.nord .os-pc-img { border-radius: 0; }
+.nord .os-wrap { padding: 9vh 5vw; }
+
+.nord-product { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr); align-items: start; }
+.nord-photos { display: grid; gap: 2px; }
+.nord-photos img { width: 100%; display: block; object-fit: cover; }
+.nord-buy { position: sticky; top: 0; padding: 9vh 4vw; display: grid; gap: 20px; }
+.nord-buy h1 { margin: 0; font-family: var(--font-head); font-weight: 500; font-size: clamp(2rem, 3.6vw, 3.4rem); line-height: 1.05; letter-spacing: -0.01em; text-wrap: balance; }
+.nord-buy .os-price { font-size: 1.3rem; }
+.nord-text { margin: 0; line-height: 1.7; white-space: pre-line; }
+.nord-buy details { border-top: 1px solid var(--line); padding-top: 14px; }
+.nord-buy summary { cursor: pointer; font-weight: 600; }
+.nord-buy dl { margin: 12px 0 0; display: grid; gap: 6px; }
+.nord-buy dl div { display: flex; justify-content: space-between; gap: 16px; }
+.nord-buy dt { color: var(--muted); }
+.nord-buy dd { margin: 0; }
+.nord-message { text-align: center; padding-top: 14vh; }
+
+@media (max-width: 900px) {
+  .nord { display: block; }
+  .nord-menu { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 20px 5vw; }
+  .nord-claim { margin-bottom: 12px; }
+  .nord-menu nav { grid-auto-flow: column; justify-content: start; gap: 20px; overflow: auto; margin: 0 0 12px; white-space: nowrap; }
+  .nord-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin: 0; }
+  .nord-product, .nord-list { grid-template-columns: minmax(0, 1fr); }
+  .nord-buy { position: static; padding: 28px 5vw; }
+}

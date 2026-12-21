@@ -87,6 +87,14 @@ export class MemorySearch implements SearchBackend {
   async snapshot(view: View = "public"): Promise<Snapshot> { return (await this.fresh(view)).snap; }
   async query(view: View, q: Query): Promise<Result> { return (await this.index(view)).query(q); }
 
+  /** An order took these off the stock: the snapshot knows at once, without building the whole index again. */
+  async stockChanged(ids: string[]): Promise<void> {
+    const now = new Map((await this.db.products.find({ id: { $in: ids } })).map((p) => [p.id, p])), built = this.built;
+    if (!built) return;
+    const products = built.snap.products.map((p) => now.get(p.id) ?? p);
+    built.snap = { ...built.snap, products, available: availability(products) };
+  }
+
   /** The current documents for some ids, in that order (deleted ones only for the admin view). */
   async hydrate(ids: string[], view: View): Promise<Product[]> {
     if (!ids.length) return [];

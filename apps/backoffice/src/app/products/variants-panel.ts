@@ -4,13 +4,14 @@ import { ApiService, ProductSummary, VariantGroupView } from '../api.service';
 import { ProductPicker } from '../shared/product-picker';
 import { VariantDialog } from './variant-dialog';
 import { UI } from '../config';
+import { MoneyPipe } from '../money';
 
 const norm = (s: string) => s.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 
 /** The variant group of the product being edited: its products and their values, with the actions on the group. */
 @Component({
   selector: 'app-variants-panel',
-  imports: [FormsModule, ProductPicker, VariantDialog],
+  imports: [MoneyPipe, FormsModule, ProductPicker, VariantDialog],
   template: `
     @if (group(); as g) {
       <div class="sec-row"><b>{{ g.name }}</b><small>Told apart by {{ diffLabels() }}</small></div>
@@ -24,7 +25,7 @@ const norm = (s: string) => s.normalize('NFKC').trim().replace(/\s+/g, ' ').toLo
             <tr [class.me]="m.id === productId()">
               <td>{{ m.name }}@if (m.id === productId()) { <small> (this product)</small> }@if (m.deleted) { <span class="pill bad">deleted</span> } @else if (!m.active) { <span class="pill">hidden</span> }</td>
               @for (d of g.differentiators; track d.key) { <td>{{ m.values[d.key] }}</td> }
-              <td class="num">€{{ m.price.toFixed(2) }}</td><td class="num">{{ m.available }}</td>
+              <td class="num">{{ m.price | money }}</td><td class="num">{{ m.available }}</td>
               <td><div class="acts">
                 <button type="button" class="btn sm ghost" [disabled]="i === 0" (click)="move(i, -1)" [attr.aria-label]="'Move ' + m.name + ' up'">↑</button>
                 <button type="button" class="btn sm ghost" [disabled]="i === g.members.length - 1" (click)="move(i, 1)" [attr.aria-label]="'Move ' + m.name + ' down'">↓</button>

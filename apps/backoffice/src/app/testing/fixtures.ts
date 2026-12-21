@@ -1,7 +1,7 @@
 // Realistic test data for backoffice specs. Offers are built with the real validator from @openshop/pricing.
 import { discountState, normalizeDiscount } from '@openshop/pricing';
 import { DEFAULT_STAFF_POLICY, PERMISSION_IDS, closure, policyRules } from '@openshop/iam';
-import type { Category, Customer, CustomerDetail, DiscountView, Facets, Me, Order, Product, ProductSummary, Profile, Settings, Summary } from '../api.service';
+import type { Cost, OfferGroups, Category, Customer, CustomerDetail, DiscountView, Facets, Me, Order, Product, ProductSummary, Profile, Settings, Summary } from '../api.service';
 
 /** The signed-in member: the owner ('sudo') or a member with these permissions (closed under their requirements). */
 export function meFor(perms: 'sudo' | string[], over: Partial<Me> = {}): Me {
@@ -23,11 +23,16 @@ export function offer(raw: Record<string, unknown> = {}, extra: Partial<Discount
 }
 
 export const settings = (over: Partial<Settings> = {}): Settings => ({
-  timezone: 'Europe/Lisbon', timezoneConfirmed: true, display: { showOriginalPrice: true, showBadge: true, showAlternatives: true },
+  name: 'Maison Dune', currency: 'EUR', currencySymbol: '€', checkout: { countries: [], unavailable: {} }, timezone: 'Europe/Lisbon', timezoneConfirmed: true, display: { showOriginalPrice: true, showBadge: true, showAlternatives: true },
   serverTimezone: 'UTC', offset: 'UTC+01:00', nowLocal: '2026-06-15T13:00', ...over,
 });
 
 export const categories: Category[] = [{ id: 'c-mugs', name: 'Mugs', slug: 'mugs' }, { id: 'c-vases', name: 'Vases', slug: 'vases' }];
+export const cost = (over: Partial<Cost> = {}): Cost => ({
+  tag: 'delivery', title: 'Delivery', addedBy: [{ id: 'acme.parcel', name: 'Acme Parcel' }], lastAddedBy: 'Acme Parcel', joinedTo: null, offers: [], last30: { orders: 2, amount: 12.5, given: 5.9 },
+  options: [{ tag: 'delivery.standard', title: 'Standard', now: true, offers: [], last30: { orders: 1, amount: 0, given: 5.9 } }, { tag: 'delivery.express', title: 'Express', now: false, offers: [], last30: { orders: 1, amount: 12.5, given: 0 } }], ...over,
+});
+export const offerGroups = (over: Partial<OfferGroups> = {}): OfferGroups => ({ items: [{ id: 'g1', name: 'One thank-you per order', version: 1, offers: [{ id: 'd-a', name: 'Newsletter', state: 'running' }] }], combinations: { worst: 2, most: 256 }, ...over });
 export const products: Product[] = [
   { id: 'p-mug', name: 'Linen Mug', price: 24, active: true, stock: 10, categoryId: 'c-mugs', images: [] },
   { id: 'p-vase', name: 'Bud Vase', price: 29, active: true, stock: 3, categoryId: 'c-vases', images: ['/uploads/a.png'] },
@@ -66,9 +71,9 @@ export const order = (over: Partial<Order> = {}): Order => ({
   lines: [{ name: 'Mug', qty: 2, price: 50, lineTotal: 95, discounts: [{ discountId: 'd1', label: 'Welcome', amount: 5 }] }],
   subtotal: 100, discountTotal: 5, discounts: [{ discountId: 'd1', label: 'Welcome', source: 'code', code: 'WELCOME5', amount: 5 }], ...over,
 });
-const totals = { orders: 10, ordersWithDiscount: 6, revenue: 900, grossRevenue: 1000, discountCost: 100, avgDiscount: 16.67, avgOrderValue: 90, discountShare: 10 };
+const totals = { orders: 10, ordersWithDiscount: 6, revenue: 900, grossRevenue: 1000, discountCost: 100, avgDiscount: 16.67, avgOrderValue: 90, discountShare: 10, charges: 0, chargesDiscount: 0 };
 export const summary = (over: Partial<Summary> = {}): Summary => ({
-  from: '2026-05-17', to: '2026-06-15', timezone: 'Europe/Lisbon', ...totals, previous: { ...totals, revenue: 1000, orders: 8, avgOrderValue: 100 },
+  from: '2026-05-17', to: '2026-06-15', timezone: 'Europe/Lisbon', ...totals, previous: { ...totals, revenue: 1000, orders: 8, avgOrderValue: 100 }, chargesByKind: [],
   choices: { shown: 5, ordered: 4, notOrdered: 1, tookBest: 1, choseCodePayingMore: 3, choseAutomaticPayingMore: 0, lessFavourable: 3, lessFavourableRate: 75, codeChosen: 3, extraPaid: 15, avgExtraWhenLessFavourable: 5 },
   savedForLater: { orders: 2, extraPaid: 20 }, ...over,
 });

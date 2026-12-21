@@ -1,0 +1,19 @@
+{
+  "$schema": "../../../packages/addons/openshop.addon.schema.json",
+  "manifestVersion": 1,
+  "id": "acme.gift",
+  "type": "extension",
+  "name": "Acme Gift",
+  "description": "Offers gift wrapping in the checkout, with a step of its own design: the customer sees the paper and the card while choosing.",
+  "version": "1.0.0",
+  "developer": { "name": "Acme", "url": "https://acme.example" },
+  "license": "MIT",
+  "openshop": "^0.2.3",
+  "capabilities": { "checkout": ["steps", "charges"], "storefront": ["blocks"] },
+  "main": "index.js",
+  "settings": "settings.schema.json",
+  "checkout": {
+    "steps": [{ "id": "wrapping", "title": "Gift wrapping", "after": "acme.parcel:delivery", "component": "shop/Wrapping.svelte" }],
+    "charges": [{ "kind": "wrapping", "title": "Gift wrapping" }]
+  }
+}

@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Shipments</title>
+<link rel="stylesheet" href="/api/addon-ui/sdk.css"><script src="/api/addon-ui/sdk.js"></script><script src="shipments.js" defer></script></head>
+<body>
+  <p class="row"><label>Show <select id="state"><option value="open">on their way</option><option value="all">all</option></select></label><button id="track" class="btn">Ask Acme where they are</button><a id="site" href="#">Open Acme's website</a><span id="note" class="muted" role="status"></span></p>
+  <p id="error" class="error" role="alert" hidden></p>
+  <table><thead><tr><th>Shipment</th><th>To</th><th>State</th><th>Created</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+</body>
+</html>

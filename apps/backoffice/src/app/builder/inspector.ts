@@ -1,9 +1,10 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, inject, input, signal } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { ART, FONTS, THEMES, PAGE_TEMPLATES, LAYOUTS, buildDoc, iconSvg } from '@openshop/renderer';
 import type { Background, Device, IconKey, Node, Style } from '@openshop/renderer';
-import { ApiService, Category } from '../api.service';
+import { ApiService, Category, type AddonField } from '../api.service';
+import { AddonFieldInput } from '../addons/field';
 import { BuilderStore, NAMES } from './store';
 import { OsColor, OsSeg, OsSlider, OsSwitch } from './controls';
 import { ARTS, ICONS, NOTES, PROP_FIELDS, Field } from './schema';
@@ -16,8 +17,19 @@ const DEVICES: { v: Device; label: string }[] = [{ v: 'desktop', label: 'Desktop
   selector: 'os-inspector',
   template: `
   @if (!sel()) {
-    <div class="ins-h"><div class="ins-title">Page design</div><p class="ins-sub">Colours, type and shape for the whole page. Select anything on the canvas to edit it.</p></div>
+    <div class="ins-h"><div class="ins-title">Page design</div><p class="ins-sub">Select anything on the canvas to edit it.</p></div>
     <div class="ins-b">
+      @if (!frame()) {
+        <section class="grp">
+          <h4>Around the page</h4>
+          <os-switch label="Show your shop's header and footer" [value]="store.layout() === 'shop'" (change)="store.setAround($event ? 'shop' : 'bare')" />
+        </section>
+      }
+      <section class="grp">
+        <h4>Colours, type and shape</h4>
+        @if (!frame()) { <os-switch label="Use your shop's" [value]="!store.ownLook()" (change)="store.setOwnLook(!$event)" /> }
+        <p class="note tiny">{{ store.ownLook() ? 'Changes below are only for this page.' : 'Changes below are for every page that uses them, the cart and the checkout too.' }}</p>
+      </section>
       <section class="grp">
         <h4>Starting points</h4>
         <div class="presets">
@@ -48,23 +60,22 @@ const DEVICES: { v: Device; label: string }[] = [{ v: 'desktop', label: 'Desktop
           }
         </div>
         <os-slider label="Corner roundness" [value]="theme().radius" [min]="0" [max]="32" (change)="store.setTheme({ radius: $event ?? 12 })" />
-        <label class="field"><span>Currency symbol</span><input class="inp" maxlength="3" [value]="theme().currency" (input)="store.setTheme({ currency: $any($event.target).value })"></label>
       </section>
-      <section class="grp">
+      @if (!frame()) { <section class="grp">
         <h4>Replace with a template</h4>
         <div class="tpls">
           @for (t of pageTemplates; track t.key) {
             <button class="tpl" (click)="applyTemplate(t.key)" [class.armed]="armed() === t.key"><b>{{ t.name }}</b><small>{{ armed() === t.key ? 'Click again to replace everything' : t.blurb }}</small></button>
           }
         </div>
-      </section>
+      </section> }
     </div>
   } @else {
     @let n = sel()!;
     <div class="ins-h">
       <div class="crumbs">
         @for (p of store.path(); track p.id; let last = $last) {
-          <button [class.on]="last" (click)="store.select(p.id)">{{ names[p.type] }}</button>@if (!last) { <span>/</span> }
+          <button [class.on]="last" (click)="store.select(p.id)">{{ store.nameOf(p) }}</button>@if (!last) { <span>/</span> }
         }
       </div>
       <div class="tabs2">
@@ -88,10 +99,17 @@ const DEVICES: { v: Device; label: string }[] = [{ v: 'desktop', label: 'Desktop
           </section>
         } @else if (n.type === 'column') {
           <p class="note">Drag widgets from the left into this column, or click one to add it here.</p>
-        } @else if (fields().length === 0 && !note()) {
+        } @else if (fields().length === 0 && !note() && n.type !== 'addonBlock') {
           <p class="note">Nothing to edit here. Use the Style tab for size and spacing.</p>
         }
         @if (note()) { <p class="note shopnote">{{ note() }}</p> }
+        @if (n.type === 'addonBlock') {
+          @if (block(); as b) {
+            <p class="note shopnote">{{ b.description }} From {{ b.addon }}. You see it in the shop after publishing.</p>
+            @for (f of b.fields; track f.key) { <app-addon-field [f]="f" [name]="f.key" [value]="setting(n, f)" (valueChange)="store.setProp(n.id, 'settings.' + f.key, $event)" /> }
+            @if (!b.fields.length) { <p class="note">It has no settings.</p> }
+          } @else { <p class="note">The addon this came from is off or was removed, so visitors see nothing here. When it is back, so is this.</p> }
+        }
         @for (f of fields(); track f.key) { <ng-container [ngTemplateOutlet]="fieldTpl" [ngTemplateOutletContext]="{ f: f, base: '', node: n }" /> }
       } @else {
         <div class="devbanner">
@@ -270,9 +288,11 @@ const DEVICES: { v: Device; label: string }[] = [{ v: 'desktop', label: 'Desktop
     @if (uploadError()) { <small class="err">{{ uploadError() }}</small> }
   </ng-template>
   `,
-  imports: [OsSlider, OsSeg, OsSwitch, OsColor, NgTemplateOutlet],
+  imports: [AddonFieldInput, OsSlider, OsSeg, OsSwitch, OsColor, NgTemplateOutlet],
 })
 export class Inspector {
+  /** The header and the footer themselves have nothing around them. */
+  frame = input(false);
   store = inject(BuilderStore);
   private api = inject(ApiService);
   private san = inject(DomSanitizer);
@@ -289,6 +309,8 @@ export class Inspector {
   theme = computed(() => this.store.doc().theme);
   note = computed(() => { const n = this.sel(); return n ? NOTES[n.type] ?? '' : ''; });
   fields = computed<Field[]>(() => { const n = this.sel(); return n ? PROP_FIELDS[n.type] : []; });
+  block = computed(() => { const n = this.sel(); return n?.type === 'addonBlock' ? this.store.blocks().find((b) => b.id === n.props['block']) : undefined; });
+  setting = (n: Node, f: AddonField & { default?: unknown }) => (n.props['settings'] as Record<string, unknown>)?.[f.key] ?? f.default;
   private icoCache = new Map<string, SafeHtml>();
 
   constructor() { this.api.categories().subscribe({ next: (c) => this.categories.set(c), error: () => {} }); }

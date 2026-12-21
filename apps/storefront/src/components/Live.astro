@@ -1,0 +1,15 @@
+---
+// Pages whose content the browser asks the shop's API for: a Svelte component takes the place of #os-live. Addons' blocks
+// inside it are put there by components/Slot.svelte, from what is written here.
+import Page from "./Page.astro";
+import "../styles/shop.css";
+import { asAttribute } from "../lib/context.ts";
+import { LIVE_SLOTS } from "../lib/data.ts";
+interface Props { as: string }
+const { shop } = Astro.locals.page, slots = Object.fromEntries(LIVE_SLOTS.filter((s) => shop.slots[s]?.length).map((s) => [s, shop.slots[s]]));
+---
+<Page as={Astro.props.as}>
+  <div class="os-wrap" id="os-live" data-os-slots={Object.keys(slots).length ? asAttribute(slots) : undefined}></div>
+  <noscript><p class="os-wrap">Please turn on JavaScript to use the cart, the checkout and your account.</p></noscript>
+  <slot slot="scripts" />
+</Page>

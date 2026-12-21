@@ -1,0 +1,8 @@
+---
+// A page inside the layout: the theme's component for it if there is one, which gets OpenShop's version in its slot.
+import * as theme from "../addons/theme.ts";
+import Layout from "./Layout.astro";
+interface Props { as: string }
+const { page, safe } = Astro.locals, { shop } = page, Own = safe || page.bare ? null : theme.pages[Astro.props.as];
+---
+<Layout>{Own ? <Own {page} {shop} settings={shop.themeSettings}><slot /></Own> : <slot />}<slot name="scripts" /></Layout>

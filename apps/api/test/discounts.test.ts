@@ -3,16 +3,18 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SqliteDataStore, type DataStore } from "@openshop/db";
+import { type DataStore } from "@openshop/db";
+import { memoryStore } from "./store.ts";
 import { instantToLocal } from "@openshop/pricing";
 import { buildApp } from "../src/app.ts";
 import { ensureAdmin, signToken } from "../src/auth.ts";
 import { identityId } from "../src/identity.ts";
 import { openDb } from "../src/types.ts";
-import { RENDERER_VERSION } from "../src/pages.ts";
+import { visitor } from "./shop-helpers.ts";
+
 
 const SECRET = "test-secret";
-async function make(store: DataStore = new SqliteDataStore(":memory:")) {
+async function make(store: DataStore = memoryStore()) {
   await ensureAdmin(openDb(store), "admin@test.io", "pw-123456");
   const app = buildApp(store, { authSecret: SECRET, uploadDir: mkdtempSync(join(tmpdir(), "up-")) });
   const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "admin@test.io", password: "pw-123456" } });
@@ -29,14 +31,11 @@ async function make(store: DataStore = new SqliteDataStore(":memory:")) {
   return { app, h, db, store, api, product, offer };
 }
 type Ctx = Awaited<ReturnType<typeof make>>;
-const form = (o: Record<string, string>, cookie?: string) => ({ payload: new URLSearchParams(o).toString(), headers: { "content-type": "application/x-www-form-urlencoded", ...(cookie ? { cookie } : {}) } });
-async function cartWith(c: Ctx, items: [string, number][]) {
-  let cookie = "";
-  for (const [productId, qty] of items) {
-    const r = await c.app.inject({ method: "POST", url: "/shop/cart/add", ...form({ productId, qty: String(qty) }, cookie || undefined) });
-    cookie = String(r.headers["set-cookie"]).split(";")[0];
-  }
-  return cookie;
+async function cartWith(c: Ctx, items: [string, number][]) { const v = visitor(c.app); for (const [id, qty] of items) await v.add(id, qty); return v.cookie(); }
+/** Goes on with a cart to the order: the checkout's steps, and the quote at the end of them. */
+async function checkout(c: Ctx, cookie: string, email: string, quote?: string) {
+  const v = visitor(c.app, cookie), co = await v.details(email);
+  return { co, v, r: await v.place(quote ?? co.quote) };
 }
 const shop = (c: Ctx, cookie: string, method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object) =>
   c.app.inject({ method, url, headers: { cookie }, ...(payload ? { payload } : {}) });
@@ -172,14 +171,8 @@ test("storefront HTML never contains discount data; prices come from the API wit
     assert.doesNotMatch(r.body, /Winter sale|Mug fixed price|Members only|SECRET90|19\.20|20\.00/, `${url} must only show list prices`);
     assert.match(r.body, /€24\.00/);
     assert.match(r.body, new RegExp(`data-os-price="${mug.id}"`));
-    assert.match(r.body, /<script src="\/assets\/shop\.js" defer><\/script>/);
-    assert.match(String(r.headers["content-security-policy"]), /script-src 'self'; connect-src 'self'; require-trusted-types-for 'script'; trusted-types 'none'/);
+    assert.match(String(r.headers["content-security-policy"]), /script-src 'self'; connect-src 'self'; require-trusted-types-for 'script'; trusted-types svelte-trusted-html/);
   }
-  const js = await c.app.inject({ method: "GET", url: "/assets/shop.js" });
-  assert.equal(js.statusCode, 200);
-  assert.match(String(js.headers["content-type"]), /text\/javascript/);
-  assert.equal(js.headers["x-content-type-options"], "nosniff");
-  assert.equal((await c.app.inject({ method: "GET", url: "/assets/shop.js", headers: { "if-none-match": String(js.headers.etag) } })).statusCode, 304);
 
   const prices = await c.app.inject({ method: "GET", url: `/api/shop/prices?ids=${mug.id},${bowl.id},bad id,nope` });
   assert.equal(prices.headers["cache-control"], "private, no-store");
@@ -235,7 +228,7 @@ test("voucher codes: unique, generated, listed as JSON or CSV from the same URL 
 test("cart codes: generic errors, throttling, apply and remove; checkout records the discount", async () => {
   const c = await make();
   const mug = await c.product("Mug", 50);
-  const d = await c.offer({ label: "Welcome", trigger: "code", scope: "order", effect: { type: "amountOff", cents: 500 }, combinable: true });
+  const d = await c.offer({ label: "Welcome", trigger: "code", scope: "order", effect: { type: "amountOff", cents: 500 }, together: { products: true } });
   await c.api("POST", `/api/discounts/${d.id}/codes`, { code: "WELCOME5" });
   const paused = await c.offer({ trigger: "code", status: "paused" });
   await c.api("POST", `/api/discounts/${paused.id}/codes`, { code: "PAUSED1" });
@@ -257,13 +250,12 @@ test("cart codes: generic errors, throttling, apply and remove; checkout records
   assert.equal(removed.json().totalCents, 10000);
   await shop(c, cookie, "POST", "/api/shop/cart/codes", { code: "WELCOME5" });
 
-  // HTML checkout with the quote the shopper saw
-  const quote = (await shop(c, cookie, "GET", "/api/shop/cart")).json().quote;
-  const co = await c.app.inject({ method: "POST", url: "/shop/checkout", ...form({ name: "Ann", email: "ann@x.io", address: "1 Road", quote }, cookie) });
-  assert.equal(co.statusCode, 303, co.body);
-  const conf = await c.app.inject({ method: "GET", url: String(co.headers.location) });
-  assert.match(conf.body, /Welcome \(code WELCOME5\)/);
-  assert.match(conf.body, /95\.00/);
+  // the checkout, with the quote the shopper saw
+  const { r: placed, v } = await checkout(c, cookie, "ann@x.io");
+  assert.equal(placed.statusCode, 201, placed.body);
+  const conf = await v.ok("GET", `/api/shop/orders/${placed.json().id}`);
+  assert.deepEqual(conf.discounts, [{ label: "Welcome", code: "WELCOME5", cents: 500 }]);
+  assert.equal(conf.totalCents, 9500);
   const o = (await c.api("GET", "/api/orders")).json()[0];
   assert.equal(o.subtotal, 100);
   assert.equal(o.discountTotal, 5);
@@ -291,13 +283,16 @@ test("the shopper is protected from price changes between cart and checkout", as
   const cookie = await cartWith(c, [[mug.id, 1]]);
   const quote = (await shop(c, cookie, "GET", "/api/shop/cart")).json().quote;
   await c.api("POST", `/api/discounts/${d.id}/pause`);
-  const co = await c.app.inject({ method: "POST", url: "/shop/checkout", ...form({ name: "Ann", email: "ann@x.io", address: "1 Road", quote }, cookie) });
-  assert.equal(co.statusCode, 409);
-  assert.match(co.body, /Your total has changed/);
+  const { r, v } = await checkout(c, cookie, "ann@x.io", quote);
+  assert.equal(r.statusCode, 409);
+  assert.equal(r.json().code, "prices_changed");
+  assert.match(r.json().error, /Your total has changed/);
+  assert.equal(r.json().checkout.payCents, 4000, "the answer has the checkout as it is now");
   assert.equal((await c.api("GET", "/api/orders")).json().length, 0);
-  // without a quote (no JavaScript), the server's price is used
-  const noJs = await c.app.inject({ method: "POST", url: "/shop/checkout", ...form({ name: "Ann", email: "ann@x.io", address: "1 Road" }, cookie) });
-  assert.equal(noJs.statusCode, 303);
+  // the new total is confirmed by sending its quote
+  assert.equal((await v.place(r.json().checkout.quote)).statusCode, 201);
+  // other systems may order without a quote: the server's price counts
+  assert.equal((await order(c, [[mug.id, 1]], "api@x.io")).json().total, 40);
 });
 
 test("limits hold under concurrency: single-use codes and total uses", async () => {
@@ -344,7 +339,7 @@ test("per customer: max purchases, € budget across purchases (remainder applie
 });
 
 test("first N orders: past orders count (backfilled), cancelled orders don't (P-b)", async () => {
-  const store = new SqliteDataStore(":memory:");
+  const store = memoryStore();
   // Orders that existed before this feature (no identity counters yet).
   const legacy = openDb(store);
   await legacy.orders.insert({ lines: [], total: 10, status: "paid", customer: { name: "Old", email: "old@x.io", address: "x" }, createdAt: new Date().toISOString() });
@@ -392,7 +387,7 @@ test("cancelling releases limits exactly once; cancelled orders with offers are 
   assert.equal((await c.api("PATCH", `/api/orders/${plain.id}`, { status: "pending" })).statusCode, 200);
 });
 
-test("choices: a non-combinable code vs automatic offers, and saving a limited offer for later", async () => {
+test("choices: a code vs the automatic offers, and saving a limited offer for later", async () => {
   const c = await make();
   const item = await c.product("Teapot", 100);
   await c.offer({ label: "Sale", effect: { type: "percent", bp: 2000 } });
@@ -402,11 +397,10 @@ test("choices: a non-combinable code vs automatic offers, and saving a limited o
   const withCode = (await shop(c, cookie, "POST", "/api/shop/cart/codes", { code: "TENOFF" })).json();
   assert.deepEqual(withCode.scenarios.map((s: { key: string; totalCents: number; best: boolean; selected: boolean }) => [s.key, s.totalCents, s.best, s.selected]), [["automatic", 8000, true, true], ["code", 9000, false, false]]);
   assert.deepEqual(withCode.rejectedCodes, [{ code: "TENOFF", reason: "other_scenario" }]);
+  assert.equal((await shop(c, cookie, "PUT", "/api/shop/cart/selection", { scenario: "bogus" })).json().scenarios.find((s: { selected: boolean }) => s.selected).best, true, "a choice that doesn't exist is the best one");
   const picked = (await shop(c, cookie, "PUT", "/api/shop/cart/selection", { scenario: "code" })).json();
   assert.equal(picked.totalCents, 9000);
-  assert.equal((await shop(c, cookie, "PUT", "/api/shop/cart/selection", { scenario: "bogus" })).statusCode, 400);
-  const co = await c.app.inject({ method: "POST", url: "/shop/checkout", ...form({ name: "Eve", email: "eve@x.io", address: "1 Road", quote: picked.quote }, cookie) });
-  assert.equal(co.statusCode, 303);
+  assert.equal((await checkout(c, cookie, "eve@x.io", picked.quote)).r.statusCode, 201);
   assert.equal((await c.api("GET", "/api/orders")).json()[0].total, 90, "the shopper's choice is what gets charged");
 
   const loyalty = await c.offer({ label: "Loyalty", effect: { type: "percent", bp: 5000 }, perCustomer: { maxAmountCents: 5000 } });
@@ -417,7 +411,7 @@ test("choices: a non-combinable code vs automatic offers, and saving a limited o
   assert.deepEqual(view.choices.map((x: { label: string; declined: boolean; totalIfToggled: number }) => [x.label, x.declined, x.totalIfToggled]), [["Loyalty", false, 8000]]);
   const saved = (await shop(c, cookie2, "PUT", "/api/shop/cart/selection", { declined: [loyalty.id] })).json();
   assert.equal(saved.totalCents, 8000);
-  await c.app.inject({ method: "POST", url: "/shop/checkout", ...form({ name: "Fay", email: "fay@x.io", address: "1 Road", quote: saved.quote }, cookie2) });
+  assert.equal((await checkout(c, cookie2, "fay@x.io", saved.quote)).r.statusCode, 201);
   assert.equal((await c.db.discountUsage.get(`${loyalty.id}:${identityId("fay@x.io")}`)), null, "a saved offer's budget is untouched");
 });
 
@@ -451,21 +445,7 @@ test("checkout never overwrites an existing customer's details", async () => {
   assert.ok(orders.some((o: { customer: { address: string } }) => o.customer.address === "Elsewhere"), "the order keeps its own address");
 });
 
-test("pages rendered before this upgrade get the hooks and script once at startup", async () => {
-  const store = new SqliteDataStore(":memory:");
-  const legacy = openDb(store);
-  const nodes = [{ id: "s1", type: "section", props: {}, style: {}, children: [{ id: "c1", type: "column", props: {}, style: {}, children: [{ id: "g1", type: "productGrid", props: { limit: 4 }, style: {} }] }] }];
-  await legacy.pages.insert({ slug: "old", title: "Old", theme: {} as never, nodes: nodes as never, html: "<html>old</html>", system: null });
-  const c = await make(store);
-  await c.product("Mug", 24);
-  const page = await c.app.inject({ method: "GET", url: "/s/old" });
-  assert.match(page.body, /data-os-price=/);
-  assert.match(page.body, /\/assets\/shop\.js/);
-  assert.equal((await c.db.pages.find({ slug: "old" }))[0].rendererVersion, RENDERER_VERSION);
-  assert.match(page.body, /\.os-sug\{/, "the suggestion styles are there too");
-});
-
-test("a returning guest sees the new total when a per-customer limit applies, and can confirm it", async () => {
+test("a returning guest sees the new total as soon as they have typed their email", async () => {
   const c = await make();
   const vase = await c.product("Vase", 68);
   await c.offer({ label: "Vase lovers", effect: { type: "percent", bp: 1500 }, perCustomer: { maxAmountCents: 2000 } });
@@ -475,16 +455,12 @@ test("a returning guest sees the new total when a per-customer limit applies, an
   const view = (await shop(c, cookie, "GET", "/api/shop/cart")).json();
   assert.equal(view.totalCents, 5780);
   assert.equal(view.pending, true);
-  // ...and checkout explains the change instead of charging a different amount.
-  const first = await c.app.inject({ method: "POST", url: "/shop/checkout", ...form({ name: "Fan", email: "fan@x.io", address: "1 Road", quote: view.quote }, cookie) });
-  assert.equal(first.statusCode, 409);
-  assert.match(first.body, /Your total has changed/);
-  assert.match(first.body, /Vase lovers<\/td><td>−9\.80/, "only the €9.80 left in the budget");
-  assert.match(first.body, /Place order for 58\.20/);
-  const newQuote = /name="quote" value="([^"]+)"/.exec(first.body)![1];
-  assert.notEqual(newQuote, view.quote);
-  const confirm = await c.app.inject({ method: "POST", url: "/shop/checkout", ...form({ name: "Fan", email: "fan@x.io", address: "1 Road", quote: newQuote }, cookie) });
-  assert.equal(confirm.statusCode, 303);
+  // ...and the checkout has the right one from the first step on, before anything is agreed to.
+  const v = visitor(c.app, cookie), co = await v.answer("contact", { name: "Fan", email: "Fan@x.io" });
+  assert.deepEqual([co.payCents, co.applied[0].cents], [5820, 980], "only the €9.80 left in the budget");
+  assert.notEqual(co.quote, view.quote);
+  assert.equal((await checkout(c, cookie, "fan@x.io", view.quote)).r.statusCode, 409, "nobody is charged an amount they haven't seen");
+  assert.equal((await checkout(c, cookie, "fan@x.io")).r.statusCode, 201);
   const latest = (await c.api("GET", "/api/orders")).json()[0];
   assert.equal(latest.total, 58.2);
   // JSON API: the 409 carries the new quote

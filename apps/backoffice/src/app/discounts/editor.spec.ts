@@ -1,6 +1,6 @@
 import { DiscountEditor } from './editor';
 import { mount, button, Mounted } from '../testing/harness';
-import { customers, offer, page, profile, settings, categories, summaries } from '../testing/fixtures';
+import { cost, customers, offer, offerGroups, page, profile, settings, categories, summaries } from '../testing/fixtures';
 import type { DiscountView } from '../api.service';
 
 type M = Mounted<DiscountEditor>;
@@ -9,6 +9,8 @@ async function openNew(inputs: Record<string, unknown> = {}, tz = 'Europe/Lisbon
   await m.reply('GET', '/api/categories', categories);
   await m.reply('GET', '/api/customers', customers);
   await m.reply('GET', '/api/discount-profiles', [profile()]);
+  await m.reply('GET', '/api/costs', [cost()]);
+  await m.reply('GET', '/api/offer-groups', offerGroups());
   await m.reply('GET', '/api/settings', settings({ timezone: tz }));
   return m;
 }
@@ -17,6 +19,8 @@ async function openExisting(d: DiscountView, extra: { codes?: unknown[]; total?:
   await m.reply('GET', '/api/categories', categories);
   await m.reply('GET', '/api/customers', customers);
   await m.reply('GET', '/api/discount-profiles', [profile()]);
+  await m.reply('GET', '/api/costs', [cost()]);
+  await m.reply('GET', '/api/offer-groups', offerGroups());
   await m.reply('GET', '/api/settings', settings());
   await m.reply('GET', `/api/discounts/${d.id}`, d);
   if (d.trigger === 'code') await m.reply('GET', `/api/discounts/${d.id}/codes?skip=0&limit=50`, { items: extra.codes ?? [], total: extra.total ?? (extra.codes ?? []).length });
@@ -101,11 +105,11 @@ describe('Offer editor: new offers', () => {
     await m.click(button(m.el, 'Shop-wide sale', 'button.preset'));
     await m.click(button(m.el, 'All products'));
     await pool(m);
-    await m.type('details.more app-product-picker input', 'vase');
+    await m.type('details.more:not(.except) app-product-picker input', 'vase');
     await wait();
     await m.reply('GET', /^\/api\/products\?.*q=vase/, page([summaries[1]]));
-    await m.check('details.more .pick-row input', true);
-    expect(m.text('details.more summary')).toBe('Exclude products (1)');
+    await m.check('details.more:not(.except) .pick-row input', true);
+    expect(m.text('details.more:not(.except) summary')).toBe('Exclude products (1)');
     expect(rows(m).length).toBe(2);
     m.cmp.choose('shop');
     expect(m.cmp.f.target).toBe('all');
@@ -160,7 +164,9 @@ describe('Offer editor: new offers', () => {
     await m.type('input[name=pcAmount]', '20');
     await m.type('input[name=pcFirst]', '1');
     expect(m.text('.warn-box')).toContain('Guests are recognised by the email they type');
-    await m.check('input[name=comb]', true);
+    expect(m.cmp.together()).toEqual({ products: false, productCodes: false, costs: true, costCodes: true });
+    await m.check('input[name=t-products]', true);
+    await m.check(m.el.querySelectorAll<HTMLInputElement>('.picks')[m.all('.picks').length - 1].querySelector('input')!, true);
     await m.check('input[name=decl]', true);
     await m.type('input[name=prio]', '3');
     await m.check('input[name=pub]', false);
@@ -174,9 +180,33 @@ describe('Offer editor: new offers', () => {
       audience: { type: 'everyone' }, access: { requiresSignIn: false }, target: { type: 'all' }, excludeProductIds: [],
       effect: { type: 'percent', bp: 1250 }, conditions: { minSubtotalCents: 4000, minQty: 2 },
       limits: { totalUses: 100, maxDiscountPerOrderCents: 1550 }, perCustomer: { maxOrders: 1, maxAmountCents: 2000, firstOrders: 1 },
-      declinable: true, combinable: true, priority: 3, schedule: { start: null, end: null }, status: 'paused',
+      declinable: true, together: { products: true, productCodes: false, costs: true, costCodes: true }, groupIds: ['g1'], priority: 3, schedule: { start: null, end: null }, status: 'paused',
     });
     expect(nav).toHaveBeenCalledWith(['/discounts', 'new']);
+  });
+
+  it('offers on delivery: free, all of it or one option, minimum on the products, not for some profiles', async () => {
+    const m = await openNew();
+    await m.click(button(m.el, 'Delivery and other costs', 'button.preset'));
+    await m.type('input[name=name]', 'Free'); await m.type('input[name=label]', 'Free delivery from €50');
+    expect([m.cmp.f.trigger, m.cmp.f.target, m.cmp.f.tags, m.cmp.isFree()]).toEqual(['automatic', 'costs', ['delivery'], true]);
+    const boxes = () => m.all('.costs label').map((l) => `${l.textContent!.trim().replace(/\s+/g, ' ')}${l.querySelector('input')!.checked ? ' ✓' : ''}${l.querySelector('input')!.disabled ? ' (locked)' : ''}`);
+    expect(boxes()).toEqual(['Delivery all of it · Acme Parcel ✓', 'Standard ✓ (locked)', 'Express not offered now ✓ (locked)']);
+    expect(rows(m)).toEqual(['Delivery €4.90 Free', 'Delivery €9.90 Free']);
+    await m.check(m.all('.costs input')[0], false);
+    await m.check(m.all('.costs input')[1], true);
+    await m.type('input[name=minSub]', '50');
+    expect(m.text()).toContain('Of all products, after their offers.');
+    await m.check('.except input', true);
+    expect(m.cmp.input()).toMatchObject({ scope: 'line', target: { type: 'costs', tags: ['delivery.standard'] }, effect: { type: 'percent', bp: 10000 }, conditions: { minSubtotalCents: 5000, minQty: null }, audience: { type: 'everyone', exceptProfileIds: ['pr-trade'] }, excludeProductIds: [], together: { products: true, productCodes: true, costs: true, costCodes: true } });
+    await m.click(button(m.el, 'Fixed price'));
+    await m.type('input[name=amt]', '2.5');
+    expect(rows(m)).toEqual(['Delivery, standard €4.90 €2.50', 'Delivery, standard €9.90 €2.50']);
+    expect(m.text()).not.toContain('Once per order');
+    m.cmp.choose('shop');
+    expect([m.cmp.f.target, m.cmp.f.percent]).toEqual(['all', 10]);
+    m.cmp.choose('voucher'); await m.click(button(m.el, 'Delivery and other costs', '.seg button'));
+    expect([m.cmp.f.trigger, m.cmp.input().scope, m.cmp.together().products]).toEqual(['code', 'line', true]);
   });
 
   it('shows server-side field errors', async () => {

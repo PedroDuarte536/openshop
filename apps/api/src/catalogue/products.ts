@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { strictValidator } from "../strict.ts";
 import type { Db } from "../types.ts";
 import { CatalogueError } from "./model.ts";
+import { addonValuesOf, productAddonFields, withoutAddonFields } from "./addon-values.ts";
 import { catalogueChanged } from "./meta.ts";
 import { registerProductList } from "./list.ts";
 import { createProduct, deleteImpact, deleteProduct, restoreProduct, updateProduct, type WriteCtx } from "./service.ts";
@@ -19,6 +20,7 @@ export const productShape = {
   description: { type: "string", maxLength: 20000 },
   images: { type: "array", maxItems: 10, items: { type: "string", maxLength: 2100 } },
   sku: { type: ["string", "null"], maxLength: 64 },
+  addonValues: { type: "object", maxProperties: 100, additionalProperties: { type: "object", maxProperties: 60 } },
   type: { type: "string", enum: ["simple", "bundle"] },
   attributes: { type: "object", maxProperties: 100, additionalProperties: attrValue },
   bundle: {
@@ -55,7 +57,14 @@ export function registerProductAdmin(admin: FastifyInstance, { db, list }: Produ
 
   (list ?? ((a: FastifyInstance) => registerProductList(a, { db })))(admin);
 
-  admin.get<{ Params: { id: string } }>("/api/products/:id", async (req, reply) => (await db.products.get(req.params.id)) ?? reply.code(404).send({ error: "not found" }));
+  admin.get<{ Params: { id: string } }>("/api/products/:id", async (req, reply) => {
+    const p = await db.products.get(req.params.id);
+    if (!p) return reply.code(404).send({ error: "not found" });
+    const values = addonValuesOf(productAddonFields(await db.addons.find({})), p);
+    return { ...withoutAddonFields(p), ...(Object.keys(values).length ? { addonValues: values } : {}) };
+  });
+  // What addons add to the product editor.
+  admin.get("/api/product-addon-fields", async () => productAddonFields(await db.addons.find({}, { sort: { id: 1 } })));
 
   admin.post("/api/products", { schema: { body: createSchema }, ...strict }, async (req, reply) =>
     run(reply, async () => reply.code(201).send(await createProduct(ctx(req), req.body as Record<string, unknown>))));

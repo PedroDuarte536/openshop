@@ -1,0 +1,9 @@
+---
+import Live from "../components/Live.astro";
+---
+<Live as="setPassword"><script>
+  import { mount } from "svelte";
+  import SetPassword from "../components/SetPassword.svelte";
+  const target = document.getElementById("os-live");
+  if (target) mount(SetPassword, { target });
+</script></Live>

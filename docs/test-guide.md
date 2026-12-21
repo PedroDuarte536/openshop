@@ -1,5 +1,10 @@
 # Catalogue features: testing guide
 
+> **Guides of their own:** [Step 6: offers on delivery and other costs](test-guide/step-6-offers-on-costs.md) ·
+> [Step 7: themes and blocks](test-guide/step-7-themes.md) · [Step 8: the delivery addon](test-guide/step-8-delivery.md) ·
+> [Step 9a: addons in your lists and on the start page](test-guide/step-9a-places-in-the-backoffice.md) ·
+> [Step 9b: another database](test-guide/step-9b-databases.md)
+
 This guide walks through every flow of the catalogue work: product search and filters, properties, SKUs, the product
 lifecycle, bundles, variants, shop search, import and export, and the new page-builder widgets. It ends with checks
 you can run from a terminal. Each test has an id (for example **SR-3**), so you can report results by id.
@@ -40,8 +45,8 @@ scripts/demo-servers.sh start       # starts the four servers again (data is kep
 scripts/demo-servers.sh seed        # RESET: deletes both demo shops and seeds the main one again (~1 minute)
 ```
 
-The backoffice needs Node ≥ 22.22.3. If your default `node` is older, put a newer one first:
-`NODE_FOR_NG=/path/to/node/bin scripts/demo-servers.sh start` (same for `seed`). Logs are in `demo-data/logs/`.
+OpenShop needs Node 26 or newer. If your default `node` is older, put a newer one first:
+`NODE_BIN=/path/to/node/bin scripts/demo-servers.sh start` (same for `seed`). Logs are in `demo-data/logs/`.
 
 Many tests change data. When in doubt, run `seed` and start again. The tests are written so that each section works
 on a freshly seeded shop. Later sections don't depend on earlier ones, except where a test says so.
@@ -177,7 +182,7 @@ Products are never removed from the database (owner decision S-4).
 | BU-9 | Shop → **Morning Ritual Box** | "What's in the set" with each product, and the saving ("Save €10.00" compared with buying them separately) |
 | BU-10 | Shop → **Linen Mug** | "As seen in these bundles": Breakfast for Two. (Out-of-stock bundles stay listed – your decision) |
 | BU-11 | Add Morning Ritual Box to the cart | Cart line shows "Includes: 1 × Tall Latte Mug, 1 × Dipping Bowl, 1 × Salt Cellar" |
-| BU-12 | Quantity: try to buy 15 Morning Ritual Boxes | The quantity field on the product page stops at 14 (limited by Tall Latte Mug). Raising it in the cart is refused at checkout: "Please check your cart – not enough Tall Latte Mug for Morning Ritual Box" |
+| BU-12 | Quantity: try to buy 15 Morning Ritual Boxes | The quantity field on the product page stops at 14 (limited by Tall Latte Mug). In the cart, typing 15 says "Only 14 left" |
 | BU-13 | Place an order (any name/email/address) | The confirmation lists what's inside. Backoffice → **Orders**: the line shows the contents with SKUs. **Products**: Tall Latte Mug, Dipping Bowl, Salt Cellar stock went down by 1 each |
 | BU-14 | **Offers on bundles (B-2).** Anonymous cart with Breakfast for Two + Flower Corner | No offer on either (no running shop-wide offer for everyone) |
 | BU-15 | Sign in as **Jonas** (trade, 30% off everything), same cart | 30% off **Flower Corner only** (its "Shop-wide and category offers also apply" is on). Breakfast for Two stays €152 |
@@ -392,7 +397,278 @@ TOKEN=$(curl -s $API/api/auth/login -H 'content-type: application/json' \
 ## 13. Automated tests
 
 ```bash
-npm test                 # db 21, pricing 35, renderer 28, API 126 and backoffice 122 tests
+npm test                 # every package, the API, the shop's pages and the backoffice
 npm run typecheck
 # Browser suites need a throw-away instance (they place orders); see README "Run".
 ```
+
+## Shop pages and checkout
+
+**The windows you need.** Use `localhost`, not an IP address.
+
+| Window | Address | What it is |
+|---|---|---|
+| Shop | http://localhost:3000 | What customers see |
+| Backoffice | http://localhost:4200 | Sign in as the owner |
+| Carrier | http://localhost:4010 | A pretend delivery company, needed from CO-C on |
+
+Start with a freshly filled shop and no addons installed. Do the parts in order. The zips are in `docs/test-guide/addons/`.
+
+### SP-A. Looking around (shop)
+
+| # | Do | Expect |
+|---|---|---|
+| A1 | Open http://localhost:3000 | The front page "Hand-glazed ceramics for slow mornings." On top: Maison Dune, Shop, Search, Account, Cart. At the bottom: a dark footer |
+| A2 | Click **Shop**, then **Mugs & cups** | The same header and footer. Linen Mug: **€19.20**, €24.00 struck through, −20% |
+| A3 | Under Filter, tick **In stock** | The list follows at once and the address ends in `?stock=in`. Click the chip **In stock ✕**: all are back |
+| A4 | Click **Linen Mug**. Quantity `2`, **Add to cart** | You stay on the page. "✓ 2 added to your cart. View cart", and the header says **Cart 2** |
+| A5 | Type http://localhost:3000/shop/nothing in the address bar | "Page not found", with header and footer |
+| A6 | On the Linen Mug page: right-click → **View page source**, search for `19.20` | Not found. The page has the list price for everyone; your price is loaded afterwards |
+
+### SP-B. Changing the shop (backoffice)
+
+Keep the shop open in a second window. After each step, **reload the shop**.
+
+| # | Do | Expect |
+|---|---|---|
+| B1 | Backoffice → **Pages** | On top: "Up to date", the number of pages and when. Under Essential pages there are two new ones: Header and Footer |
+| B2 | **Header** → **Edit design**. Click **Shop** in the middle; on the right change Label to `Catalogue`. **Publish** (top right) and wait for "Published" | In the shop: "Catalogue" on **every** page, also on the cart (http://localhost:3000/shop/cart) |
+| B3 | ← back. Products → at Linen Mug **Edit** → Price `26`, **Save changes** | Shop, Linen Mug: €20.80, €26.00 struck through. In Mugs & cups too |
+| B4 | Products → Linen Mug → **Edit** → **Visible in the shop** off, **Save changes** | Its address says "Page not found", and it is gone from Mugs & cups. Switch it on again |
+| B5 | Pages → your front page → **Edit design**. Without selecting anything: under Starting points click **Ember**. **Publish** | Red buttons on every page, the cart too. The switch "Use your shop's" was on, so it is the look of the whole shop |
+| B6 | Same place: click **Use your shop's** off, then Starting points → **Moss**, **Publish** | The front page is green, all others stay red |
+| B7 | Click **Use your shop's** on again, then **Moss**, **Publish** | Everything is green again |
+| B8 | Same place: **Show your shop's header and footer** off, **Publish** | The front page has neither; the others do. Switch it on and publish again |
+| B9 | Settings → Shop → Name `Dune & Co`, **Save** | The name in the header and on the browser tab. Change it back |
+| B10 | Settings → Shop → Currency **GBP**, **Save** | "Nothing is converted". Shop and backoffice now say £ everywhere. Change it back to EUR |
+| B11 | Pages → **+ New page**, title `About us`, "Colours and fonts" as it is, **Create and open builder**, **Publish** | http://localhost:3000/s/about-us is there, with your header |
+| B12 | Private window: sign in to the backoffice as `dana@maison-dune.test` / `dune-staff-2026` | Dana (designer) can do all of this on Pages, but has no Settings |
+
+### CO-A. Buying something, without any addon (shop)
+
+| # | Do | Expect |
+|---|---|---|
+| C1 | **Cart**. Press **+** at Linen Mug | 3 of them; the total follows |
+| C2 | Type `999` in the quantity box and press Enter | "Only … left, and 3 are in your cart". The box goes back to 3 |
+| C3 | Under Discount code type `nope`, **Apply** | "This code isn't valid." |
+| C4 | **Checkout**. Press **Continue** without typing anything | "Full name is required", "Email is required" |
+| C5 | Email `abc`, **Continue** | "Email must be an email address" |
+| C6 | Name `Ann Silva`, Email `ann@example.com`, **Continue** | ✓ at Your details, and Delivery address opens |
+| C7 | Country **Portugal**, Address `Rua das Flores 12`, Town `Lisbon`, no postcode, **Continue** | "Postcode is required" |
+| C8 | Postcode `1200-192`, **Continue** | "Place order for €…": the amount in the summary on the right |
+| C9 | Reload the page | Nothing is lost |
+| C10 | At Your details click **Change**, name `Ann M. Silva`, **Continue** | Back at Place order. The address didn't have to be typed again |
+| C11 | **Someone changes the price now:** backoffice → Linen Mug → Price `28`, save. Then **Place order** in the shop | No order. "Your total has changed since you last saw it", and the button has the new amount |
+| C12 | **Place order** | "Thank you, Ann M. Silva!" with the order's number, items, total and address. The cart in the header is empty |
+| C13 | Press the browser's **Back** button, then reload | "Your cart is empty." Nothing is ordered twice |
+| C14 | Backoffice → **Orders** → click the name on the first line | The same items, total and address |
+
+### CO-B. With an account, and two people at once (shop)
+
+| # | Do | Expect |
+|---|---|---|
+| P1 | **Account**. Sign in as `jonas.weber@example.com` / `dune-demo-2026` | "Hello, Jonas Weber", "Trade price", his offers |
+| P2 | Put a Linen Mug in the cart, **Checkout** | His name is filled in and no email is asked: it is the account's. €15.00 |
+| P3 | Finish the order. Put another one in the cart, **Checkout**, **Continue** | The address from last time is filled in |
+| P4 | Account | Both the offers and "Your orders" |
+| P5 | **The last one.** Backoffice → Products → Bud Vase → Stock `1`. In the shop put it in the cart. In a **private window** buy the same one to the end. Back in the first window: reload the cart | "Sold out. Please remove it.", and Checkout can't be clicked |
+
+### CO-C. An addon adds delivery
+
+| # | Do | Expect |
+|---|---|---|
+| D1 | Backoffice → **Addons** → drop `1-acme.parcel-1.0.0.zip` | "What it can do" has two new lines: add steps to the checkout, add amounts to the order total |
+| D2 | Accept, **Install**. API key `acme-demo-key`, any email, **Save settings** | **On** |
+| D3 | Shop: something in the cart, **Cart** | "Delivery and other costs are added in the checkout." |
+| D4 | **Checkout**: details, address in Portugal as in CO-A | A third step, **Delivery**: Standard €4.90, Express €10.40 |
+| D5 | **Continue** without choosing | "Service is required" |
+| D6 | Express, note `Ring twice`, **Continue** | In the summary: "Delivery, express €10.40", and it is in the total |
+| D7 | At Delivery address click **Change** → Country **France**, postcode `75001`, Paris, **Continue** | Express doesn't exist there, so Delivery asks again: "Something changed. Please check this again." Only Standard, €9.90 |
+| D8 | Change the country to **Antarctica**, postcode `1` | "Acme doesn't deliver to this country." There is no way to place the order |
+| D9 | Back to the address in Portugal | Express is chosen again: your answer fits once more. **Place order**: the confirmation has the delivery in the total, and the service |
+| D10 | Backoffice → Orders → that order | A line "Delivery, express"; under the customer: Service Express, Note for the driver. The carrier's page shows the service too |
+| D11 | Products → Linen Mug → Weight (g) `1500`, save. Shop: 2 Linen Mugs in the cart, up to Delivery | 3 kg, so Standard €6.90 |
+| D12 | Backoffice → **Insights** | "Revenue from products" without the delivery, which has a table of its own: Delivery and other charges |
+
+**When the carrier doesn't answer.** Prices that were asked for in the last 10 minutes still count, so use **another number
+of items** each time. What you typed in the checkout is kept with the cart until it is ordered.
+
+| # | Do | Expect |
+|---|---|---|
+| D13 | Carrier: **Down**. Shop: 3 Linen Mugs in the cart, **Checkout**, up to the address | "We can't work out everything for your order right now. Please try again in a few minutes." The button stays grey |
+| D14 | Backoffice → Settings → Checkout → Acme Parcel → **Take orders without it**. Reload the checkout | It goes on without delivery. Place the order. On its page in the backoffice: a note that acme.parcel didn't answer |
+| D15 | Set it back to **Nobody can order until it does**. Addons → Acme Parcel → Delivery price while Acme doesn't answer `6.90`, save, **Save anyway**. Shop: 4 Linen Mugs, up to Delivery | Standard €6.90: now the addon itself knows what to do |
+| D16 | Carrier: **Very slow**. 5 Linen Mugs in the cart, **Checkout** | "Loading…" for about 5 seconds, then Standard €6.90. Carrier back to **Working** |
+| D17 | Settings → Checkout → **Only some** → add Portugal and Spain. Reload the checkout, **Change** the address | Only those two countries. Set it back to **Everywhere** |
+
+### CO-D. An addon with a step of its own design
+
+| # | Do | Expect |
+|---|---|---|
+| E1 | Addons → drop `7-acme.gift-1.0.0.zip` | One thing to accept: "Its code runs in your customers' browsers". Accept, **Install** |
+| E2 | Look at the top of the Addons screen, then at **Pages** | "Publishing" for a few seconds: the pages are being prepared again, with its step in them. Then "Up to date" |
+| E3 | Shop: reload the checkout, up to **Gift wrapping** | After Delivery. Not a form: papers to choose from, and a parcel that changes with them. Type a text for the card |
+| E4 | **Wrap it for €2.50** | In the summary. Place the order: it is on the confirmation, and in the backoffice on the order |
+| E5 | Addons → drop `8-acme.gift-1.1.0-broken-component.zip`, upgrade | After a few seconds, here and on **Pages**: "Problem", with the file and line: `acme.gift/shop/Wrapping.svelte:…`. "Visitors still have the earlier pages, with your newest content" |
+| E6 | Shop: reload the checkout | Gift wrapping works as before. Change a product's price in the backoffice: the shop shows it |
+| E7 | Drop `7-acme.gift-1.0.0.zip`, accept going back, install. **Pages** | "Up to date" |
+
+### CO-E. An addon takes the place of a step
+
+| # | Do | Expect |
+|---|---|---|
+| F1 | Addons → drop `9-acme.pickup-1.0.0.zip` | To accept: "If it stops working, customers may not be able to order" |
+| F2 | Install. Open the shop in a **new private window** (so the checkout starts empty): something in the cart, **Checkout**, your details | "Where do you collect it?" instead of the delivery address |
+| F3 | Maison Dune Ribeira, **Continue** | Delivery has prices for Porto: the address came from the addon |
+| F4 | Standard, **Without wrapping**, place the order | Its address is the shop in Porto |
+| F5 | Addons → Acme Pickup → **Turn off**. Reload the checkout | The delivery address is back |
+
+### CO-F. In a terminal
+
+```bash
+P=$(curl -s localhost:3000/api/shop/products | python3 -c "import json,sys; print(next(p['id'] for p in json.load(sys.stdin) if p['stock'] > 3))")
+order() { curl -s localhost:3000/api/shop/orders -H 'content-type: application/json' -d "{\"items\":[{\"productId\":\"$P\",\"qty\":1}],\"customer\":{\"name\":\"Api\",\"email\":\"api@example.com\"}$1}"; echo; }
+```
+
+| # | Do (with Acme Parcel on) | Expect |
+|---|---|---|
+| G1 | `order ''` | `checkout_incomplete`: "Please complete: Delivery address.", with the fields |
+| G2 | `order ',"delivery":{"line1":"Rua 1","postcode":"1200","city":"Lisbon","country":"PT"}'` | The same for Delivery, with its choices and prices |
+| G3 | add `,"answers":{"acme.parcel:delivery":{"service":"express"}}` inside the quotes | The order, with `charges` |
+| G4 | `curl -si localhost:3000/shop \| grep -i "cache-control\|content-security"` | `s-maxage=60`; scripts only from `'self'` |
+| G5 | `curl -s -o /dev/null -w "%{http_code}\n" -X POST localhost:3000/api/shop/account/login -d "email=a&password=b"` | 415: the shop's API only takes JSON, so no other site can send something with a visitor's cookies |
+
+## Addons (owner only)
+
+**The three windows you need:**
+
+| Window | Address | What it is |
+|---|---|---|
+| Backoffice | http://localhost:4200 | Sign in as the owner |
+| Shop | http://localhost:3000/shop | Where you place orders, as a customer would |
+| Carrier | http://localhost:4010 | A pretend delivery company. It shows what reaches it and reloads by itself every 3 seconds |
+
+(`node examples/demo-carrier/server.mjs` starts the carrier; `scripts/demo-servers.sh start` does too.) The zips are in
+`docs/test-guide/addons/`. The server has to reach the npm registry. Do the parts in order.
+
+**How it hangs together:** in the checkout, Acme Parcel asks the carrier what delivery costs. After the order, OpenShop tells
+Acme Parcel, which asks the carrier for a shipment, and the shipment's number is kept on the order. The checkout itself is
+tested above (CO-C); here you look at the carrier's page and in the backoffice.
+
+### AD-A. Installing
+
+| # | Do | Expect |
+|---|---|---|
+| A1 | Addons → drop `4-with-mistakes.zip` | A list of mistakes, each with where it is. Nothing is installed |
+| A2 | Drop `5-code-does-not-start.zip`, accept the risks, **Install** | "The addon's code doesn't start", and which file is missing. Still nothing installed. **Cancel** |
+| A3 | Drop `1-acme.parcel-1.0.0.zip` | The review, with what it does in the checkout. Two risks: an address on your own computer, and reading orders. **Install** stays grey until both are ticked |
+| A4 | Tick both, **Install** | You land on the addon's page: "Needs settings" |
+
+### AD-B. Settings and secrets
+
+| # | Do | Expect |
+|---|---|---|
+| B1 | **Save settings** with everything empty | "is required" at API key and Sender's email |
+| B2 | Sender's email `abc`, API key `wrong`, save | "must be an email address" |
+| B3 | A real email address, save | "Acme Parcel says: Acme doesn't know this API key". Nothing is saved: reload, and both are empty |
+| B4 | API key `acme-demo-key` (it is on the carrier's page), the email again, Service Express, **Add a row** `Small` / `3`, save | "Settings saved", and the addon is **On**. The carrier's page shows your shop as connected |
+| B5 | Reload | The API key only says "Saved" with a date. It can be replaced, not read |
+| B6 | Add a second box, also called `Small`, save | The addon refuses it. **Undo changes** |
+| B7 | On the carrier's page choose **Down**. Change the note, save | "Acme answered 503", with **Save anyway**. Press it: saved. Set the carrier to **Working** |
+| B8 | Open the page in two tabs. Save a change in one, then in the other | The second is refused: "changed by someone else" |
+
+### AD-C. Orders and shipments
+
+**C0. Check first.** If one of these isn't so, no shipment appears, and that is right:
+
+1. Backoffice → **Addons**: Acme Parcel says **On**. "Off" or "Needs settings": open it and turn it on, or finish AD-B.
+2. Carrier: "Connected shops" shows your sender's email, and the blue button is **Working**.
+
+**How to place an order** (used in every row below):
+
+1. Open http://localhost:3000/shop and click a product that isn't out of stock.
+2. Click **Add to cart**, then **View cart**, then **Checkout**.
+3. Fill in *Your details* (an email like `ann@example.com`), **Continue**; *Delivery address* (Portugal), **Continue**;
+   *Delivery*: choose one, **Continue**.
+4. Click **Place order for …**. The page says "Thank you, …!" Only now does the order exist.
+
+| # | Do | Expect |
+|---|---|---|
+| C1 | Place an order, then look at the carrier | Within 3 seconds a line under Shipments: `ACME-…`, your name, "label created" |
+| C2 | Backoffice → **Orders** | The order is the first line, and says "Acme Parcel: Shipment ACME-…, State label created" |
+| C3 | Backoffice → Addons → Acme Parcel | Under Events: "New order", **Handled**. Under Log: "Shipment ACME-… for order …" |
+| C4 | Orders → on that order, change the status from Pending to **Cancelled** | At the carrier the shipment says "cancelled". Reload Orders: so does the State |
+| C5 | First, in Acme Parcel's settings: Delivery price while Acme doesn't answer `6.90`, save. Carrier: click **Down**. Place an order | Delivery costs €6.90. The shop says "Thank you" as always. No line at the carrier. On Acme Parcel's page: "Will try again", "Acme answered 503", and when |
+| C6 | Carrier: click **Working**. On Acme Parcel's page click **Try again now** (or wait) | The shipment appears, once |
+| C7 | Carrier: click **Very slow**. Place an order | The checkout waits about 5 seconds at some steps, then goes on with €6.90. After the order, 15 seconds later the event says "didn't answer". Click **Working** and wait until it says **Handled** (up to 30 seconds) before you go on |
+| C8 | Acme Parcel → **Turn off**. Place an order. **Turn on** | The page warns that it isn't told about orders while off. The order gets no shipment, also not later. H4 shows what to do about it |
+| C9 | Acme Parcel → "Create shipments for": tick only **Orders of 50 and more**, save. Place an order under €50 | No shipment; the Log says "its total isn't one you chose". Untick it and save |
+
+### AD-D. Upgrades and files
+
+| # | Do | Expect |
+|---|---|---|
+| D1 | Drop `3-acme.parcel-1.2.0-broken-upgrade.zip`, accept, upgrade | "I can't read the data of version 1.0.0". Version 1.0.0 is still on: place an order to see it work |
+| D2 | Drop `2-acme.parcel-1.1.0.zip` | Only the new risk is asked (Read customers) |
+| D3 | Upgrade | Settings and key are kept. Existing orders now also show "Tracking" |
+| D4 | Drop `1-…` again | Going back is a risk of its own. **Cancel** |
+| D5 | Add a line to `acme.parcel/index.js` in the addons folder (`demo-data/addons/`), reload | "Stopped: files changed". Place an order: it waits |
+| D6 | Take the line out again, reload | On again, and the waiting order is handled |
+
+### AD-E. An addon that misbehaves
+
+| # | Do | Expect |
+|---|---|---|
+| E1 | Install `6-acme.troublemaker-1.0.0.zip`. "When you save, try to": each of the first four | A list of what it tried. Every line says **blocked** |
+| E2 | "never finish", save | After 30 seconds: "didn't finish". The shop works meanwhile |
+| E3 | "do nothing"; "When an order is placed": crash, save. Place 5 orders | "Stopped: kept crashing". The orders are fine, and so is Acme Parcel |
+| E4 | "do nothing" for orders, save, **Start again**, **Try again now** | It works again, and handles the orders it missed |
+| E5 | "use all the memory it can get", save, place an order | The Log says it used more than 128 MB. Set it back to "do nothing" |
+
+### AD-F. Removing, and traces
+
+| # | Do | Expect |
+|---|---|---|
+| F1 | Acme Parcel → **Remove**, twice | Disconnected at the carrier. Under "Data of removed addons" it is still there |
+| F2 | Install `2-…` again | The shipments are back on the orders, and the settings are filled in, except for the key |
+| F3 | Remove it with "Also erase its data" ticked | Gone from the orders too. Nothing is listed as kept |
+| F4 | Activity | Installations, accepted risks, settings (never the key), turning on and off, removals |
+| F5 | Sign in as `sam@maison-dune.test` (password `dune-staff-2026`) | No Addons in the menu; `/addons` says "You don't have access to Addons". Orders shows what addons keep on them |
+
+### AD-H. Addon screens, panels and product values
+
+Start with Acme Parcel installed, configured and on (AD-A and AD-B), and the carrier on **Working**.
+
+| # | Do | Expect |
+|---|---|---|
+| H1 | Look at the menu on the left | **Shipments** is there. Turn Acme Parcel off: it is gone. Turn it on: it is back |
+| H2 | Click **Shipments** | The shipments that are on their way, in the look of the backoffice |
+| H3 | Click **Ask Acme where they are** | "collected" instead of "label created"; each click moves them on, up to "delivered" |
+| H4 | **Orders** → click the customer's name on an order without a shipment (one from the demo data, or from C8) | The order's own page. At the bottom, from Acme Parcel: **Delivery**, with "Create the shipment now" |
+| H5 | Click it | The number appears in the panel and at the top under the customer. The carrier shows the shipment. There is no second button to make another |
+| H6 | **Cancel this shipment** | Cancelled in the panel, on the order and at the carrier. The order itself isn't |
+| H7 | Carrier **Down**; on another order, **Create the shipment now** | "Acme answered 503" in the panel; the button works again after **Working** |
+| H8 | Shipments → **Open Acme's website** | The backoffice asks first and shows the address (`acme.example` doesn't exist). **Cancel** |
+| H9 | Shipments → **Order** on a line | That order's page |
+| H10 | **Products** → open a product → at "Acme Parcel", Weight (g): `0`, save | "must be at least 1"; nothing is saved, other changes neither |
+| H11 | Weight `380`, save. Place an order for 2 of it | The carrier shows 760 g. With a product that has no weight in the order: "not given" |
+| H12 | Products → **Export ▾** → Spreadsheet (CSV), open it | A column `addon:acme.parcel.weight`. Change a weight, import the file: the preview shows "Acme Parcel: Weight (g)" before and after |
+| H13 | Install `6-acme.troublemaker-1.0.0.zip`, click **Break out** in the menu | It tries 11 ways out of its frame. Every line says **blocked** |
+
+**Who sees what.** In a private window, sign in with password `dune-staff-2026` as:
+
+| # | Who | Expect |
+|---|---|---|
+| H14 | `pat@maison-dune.test` (packer) | Shipments in the menu; Delivery on orders |
+| H15 | `vera@maison-dune.test` (read-only) | Shipments, but no Delivery panel: creating shipments needs "Mark orders as shipped" |
+| H16 | `cleo@maison-dune.test` (catalogue) | Neither. Can edit the weight on products |
+
+### AD-G. On the server
+
+| # | Do | Expect |
+|---|---|---|
+| G1 | With the key saved, look for `acme-demo-key` in the database file | Not there |
+| G2 | Stop the server, move `secrets.key` away, start it | "Needs settings": the key has to be typed again. Put the file back and restart: on |
+| G3 | Place an order, stop the server at once, start it | The event is handled after the restart (up to 2 minutes later if the server was killed in the middle of it) |
+| G4 | Troublemaker: add a line to its `index.js`, reload, **Review changes**, **Use these files**. Then remove it | On again after the review. Its folder stays when you remove it, because the edited files are yours; the Addons screen lists it as not installed, and it does nothing until you install it |
+| G5 | `curl -X POST …/api/addons` with the zip as base64 and no `accept` (see `docs/addons.md`) | `409`, with the risks to accept |

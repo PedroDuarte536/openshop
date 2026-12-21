@@ -19,7 +19,7 @@ export interface Mounted<T> {
   all(selector: string): HTMLElement[];
   click(selector: string | HTMLElement): Promise<void>;
   type(selector: string, value: string): Promise<void>;
-  check(selector: string, checked: boolean): Promise<void>;
+  check(selector: string | HTMLElement, checked: boolean): Promise<void>;
   select(selector: string, value: string): Promise<void>;
 }
 

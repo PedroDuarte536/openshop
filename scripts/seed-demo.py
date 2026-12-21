@@ -333,7 +333,7 @@ def seed_discounts(token, products, cats):
     offer({"name": "Big order bonus", "label": "€10 off orders over €150", "scope": "order", "effect": {"type": "amountOff", "cents": 1000}, "conditions": {"minSubtotalCents": 15000}, "schedule": {"start": days_ago(60)}})
     offer({"name": "Welcome – first order", "label": "Welcome 10% off", "trigger": "code", "scope": "order", "effect": {"type": "percent", "bp": 1000},
            "conditions": {"minSubtotalCents": 4000}, "perCustomer": {"firstOrders": 1}, "schedule": {"start": days_ago(60)}}, [{"code": "WELCOME10"}])
-    offer({"name": "Creator codes", "label": "Creator code", "campaign": "Creators", "trigger": "code", "scope": "order", "combinable": True,
+    offer({"name": "Creator codes", "label": "Creator code", "campaign": "Creators", "trigger": "code", "scope": "order", "together": {"products": True},
            "effect": {"type": "amountOff", "cents": 500}, "limits": {"totalUses": 200}, "schedule": {"start": days_ago(60)}}, [{"generate": 40, "prefix": "DUNE"}])
     # An influencer's code that can't be combined with the automatic offers: shoppers choose, and Insights shows how many
     # pick it even when it costs them more.
@@ -347,13 +347,7 @@ DEMO_PASSWORD = "dune-demo-2026"  # for the demo customer accounts below
 def activate(token, customer):
     """Creates an activation link and uses it like the customer would (sets the demo password)."""
     link = call("POST", f"/api/customers/{customer['id']}/links", {"purpose": "activate"}, token)
-    req = urllib.request.Request(API + link["path"], data=urllib.parse.urlencode({"password": DEMO_PASSWORD, "confirm": DEMO_PASSWORD}).encode(), method="POST",
-                                 headers={"content-type": "application/x-www-form-urlencoded"})
-    class NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, *a, **k): return None
-    try: urllib.request.build_opener(NoRedirect).open(req)
-    except urllib.error.HTTPError as e:
-        if e.code != 303: sys.exit(f"activation failed for {customer['email']}: {e.code}")
+    call("POST", link["path"].replace("/shop/account/", "/api/shop/account/links/"), {"password": DEMO_PASSWORD})
 
 def seed_customers(token, products, cats):
     """Customer accounts, a trade profile with its own prices, a VIP client price and a personal code."""

@@ -6,6 +6,8 @@ import type { Filter } from "@openshop/db";
 import { discountState } from "@openshop/pricing";
 import type { AttributeDef, BundleSpec, Db, Product } from "../types.ts";
 import { audit } from "../audit.ts";
+import { addonValuePatch, productAddonFields } from "./addon-values.ts";
+import { productChanged } from "../events.ts";
 import { catalogueChanged } from "./meta.ts";
 import { CatalogueError, isDeleted, normalizeAttributes, normalizeProductFields, productType, toCents, type FieldError, type ProductInput } from "./model.ts";
 import { bundleSumCents, bundlesContaining, productsById, validateBundleRefs } from "./bundles.ts";
@@ -21,6 +23,8 @@ export interface WriteOpts {
   version?: number;
   /** Extra conditions for the write (import: "stock is still what the preview saw"). A mismatch is a conflict. */
   guard?: Filter;
+  /** A backup being restored also brings the addon values staff can't edit. */
+  allAddonValues?: boolean;
 }
 
 const nowIso = (ctx: WriteCtx) => new Date((ctx.now ?? Date.now)()).toISOString();
@@ -83,13 +87,21 @@ export async function recomputeBundles(ctx: WriteCtx, componentIds: string[]): P
     const sum = bundleSumCents(b.bundle!, await productsById(ctx.db, b.bundle!.components.map((c) => c.productId)));
     if (sum === null || sum === toCents(b.price)) continue;
     const u = await ctx.db.products.updateWhere(b.id, {}, { set: { price: sum / 100, updatedAt: nowIso(ctx) }, inc: { version: 1 } });
-    if (u) { changed.push(u); await audit(ctx.db, ctx.user, "recalculate", "product", b.id, { price: b.price }, { price: u.price, reason: "component price changed" }); }
+    if (u) { changed.push(u); productChanged(ctx.db, b.id, ctx.user); await audit(ctx.db, ctx.user, "recalculate", "product", b.id, { price: b.price }, { price: u.price, reason: "component price changed" }); }
   }
   return changed;
 }
 
 async function finish(ctx: WriteCtx, opts: WriteOpts) {
   if (!opts.batch) await catalogueChanged(ctx.db);
+}
+
+/** The addon values in `input`, as the fields they are stored in. */
+async function addonValues(ctx: WriteCtx, input: ProductInput, opts: WriteOpts, errors: FieldError[]): Promise<Record<string, unknown>> {
+  if (input.addonValues === undefined) return {};
+  const r = addonValuePatch(productAddonFields(await ctx.db.addons.find({})), input.addonValues, opts.allAddonValues);
+  errors.push(...r.errors);
+  return r.set;
 }
 
 function throwIf(errors: FieldError[]) {
@@ -108,6 +120,7 @@ export async function createProduct(ctx: WriteCtx, input: ProductInput & { activ
   const defs = await loadDefs(ctx.db);
   if (merged.attributes) { const r = normalizeAttributes(merged.attributes, defs); errors.push(...r.errors); merged.attributes = r.attrs; }
   const comps = await checkType(ctx.db, merged, null, errors);
+  Object.assign(merged, Object.fromEntries(Object.entries(await addonValues(ctx, input, opts, errors)).filter(([, v]) => v !== null)));
   throwIf(errors);
   if (merged.type === "bundle") {
     if (merged.bundle!.priceMode === "sum") merged.price = (bundleSumCents(merged.bundle!, comps!) ?? 0) / 100;
@@ -120,6 +133,7 @@ export async function createProduct(ctx: WriteCtx, input: ProductInput & { activ
   try { p = await ctx.db.products.insert({ ...merged, version: 1, createdAt: at, updatedAt: at, updatedBy: ctx.user } as Product); }
   catch (e) { if (merged.sku) await releaseSku(ctx.db, merged.sku, id); throw e; }
   await audit(ctx.db, ctx.user, "create", "product", p.id, undefined, p);
+  productChanged(ctx.db, p.id, ctx.user);
   await finish(ctx, opts);
   return p;
 }
@@ -140,6 +154,7 @@ export async function updateProduct(ctx: WriteCtx, id: string, input: ProductInp
   if (fields.attributes) { const r = normalizeAttributes(fields.attributes, defs); errors.push(...r.errors); fields.attributes = merged.attributes = r.attrs; }
   let comps: Map<string, Product> | null = null;
   if (fields.type !== undefined || fields.bundle !== undefined) comps = await checkType(ctx.db, merged, cur, errors);
+  Object.assign(fields, await addonValues(ctx, input, opts, errors));
   throwIf(errors);
   if (productType(merged) === "bundle" && merged.bundle) {
     if (merged.bundle.priceMode === "sum") {
@@ -164,6 +179,7 @@ export async function updateProduct(ctx: WriteCtx, id: string, input: ProductInp
     throw new CatalogueError("This product was changed by someone else. Reload it and try again.", 409, "version_conflict");
   }
   if (skuChanged) await releaseSku(ctx.db, cur.sku, id);
+  productChanged(ctx.db, id, ctx.user);
   await audit(ctx.db, ctx.user, "update", "product", id, pick(cur as Record<string, unknown>, changedKeys), set);
   if (changedKeys.includes("price") && productType(u) === "simple") await recomputeBundles(ctx, [id]);
   await finish(ctx, opts);
@@ -224,6 +240,7 @@ export async function deleteProduct(ctx: WriteCtx, id: string, decisions: Record
     throw new CatalogueError("Hide this product from the shop before deleting it.", 409, "hide_first");
   }
   for (const b of bundles) if (decisions[b.id] === "hide" && b.active) await updateProduct(ctx, b.id, { active: false }, { batch: true });
+  productChanged(ctx.db, id, ctx.user);
   await audit(ctx.db, ctx.user, "delete", "product", id, { active: false, deletedAt: null }, { deletedAt: at, bundles: bundles.map((b) => ({ id: b.id, name: b.name, decision: decisions[b.id] })) });
   await catalogueChanged(ctx.db);
   return u;
@@ -252,6 +269,7 @@ export async function restoreProduct(ctx: WriteCtx, id: string): Promise<{ produ
   const u = await ctx.db.products.updateWhere(id, { deletedAt: { $ne: null } }, { set, inc: { version: 1 } });
   if (!u) return { product: (await ctx.db.products.get(id))!, notice: null };
   if (cur.sku && !(await ctx.db.productSkus.get(cur.sku.toUpperCase()))) await claimSku(ctx.db, cur.sku, id).catch(() => undefined);
+  productChanged(ctx.db, id, ctx.user);
   await audit(ctx.db, ctx.user, "restore", "product", id, { deletedAt: cur.deletedAt }, { deletedAt: null, ...(notice ? { notice } : {}) });
   await catalogueChanged(ctx.db);
   return { product: u, notice };

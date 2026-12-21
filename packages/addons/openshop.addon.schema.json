@@ -1,0 +1,907 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "OpenShop addon manifest (openshop.addon.json)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifestVersion",
+    "id",
+    "type",
+    "name",
+    "version",
+    "developer",
+    "openshop"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "maxLength": 300
+    },
+    "manifestVersion": {
+      "description": "The version of this file format.",
+      "const": 1
+    },
+    "id": {
+      "description": "vendor.name, for example acme.parcel. Permanent: it names the addon's folder and, later, its data.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,29}\\.[a-z][a-z0-9]{1,39}$"
+    },
+    "type": {
+      "description": "theme: changes how the shop looks (one is active at a time). database: keeps everything the shop knows (one is in use at a time). extension: everything else.",
+      "enum": [
+        "extension",
+        "theme",
+        "database"
+      ]
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "\\S"
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "version": {
+      "description": "Semantic version, for example 1.2.0.",
+      "type": "string",
+      "maxLength": 40
+    },
+    "developer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "\\S"
+        },
+        "url": {
+          "$ref": "#/definitions/url"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 254,
+          "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+        }
+      }
+    },
+    "homepage": {
+      "$ref": "#/definitions/url"
+    },
+    "license": {
+      "type": "string",
+      "maxLength": 80
+    },
+    "openshop": {
+      "description": "The addon API versions this addon works with, as a semantic version range, for example ^0.1.0.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "capabilities": {
+      "description": "Everything the addon needs beyond its own files and data. Shown to the owner before installing.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "network": {
+          "description": "Hosts the addon may contact, for example api.acme.dev, *.acme.dev, api.acme.dev:8443 or * for any host.",
+          "type": "array",
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 260
+          }
+        },
+        "data": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "products.read",
+              "products.write",
+              "carts.read",
+              "orders.read",
+              "orders.write",
+              "customers.read",
+              "customers.write"
+            ]
+          }
+        },
+        "checkout": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "steps",
+              "charges",
+              "replaceSteps"
+            ]
+          }
+        },
+        "storefront": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "blocks",
+              "actions"
+            ]
+          }
+        },
+        "backoffice": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "screens",
+              "lists"
+            ]
+          }
+        },
+        "secrets": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "read"
+            ]
+          }
+        }
+      }
+    },
+    "main": {
+      "description": "Extensions and databases: the JavaScript module that runs on the server.",
+      "$ref": "#/definitions/script"
+    },
+    "settings": {
+      "description": "A JSON Schema file: the settings the owner fills in. Properties with \"writeOnly\": true are secrets.",
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "\\.json$"
+    },
+    "events": {
+      "description": "What the addon wants to hear about. Its handlers run after the fact and are repeated until they succeed.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "order.placed",
+          "order.status_changed",
+          "product.changed",
+          "customer.created",
+          "time.hourly",
+          "time.daily"
+        ]
+      }
+    },
+    "storage": {
+      "description": "Where the addon keeps its own data. Everything here belongs to the addon and can be erased with it.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "collections": {
+          "description": "The addon's own tables.",
+          "type": "object",
+          "maxProperties": 30,
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]{0,39}$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "indexes": {
+                "description": "The fields the addon looks things up or sorts by. unique: no two documents may have the same values.",
+                "type": "array",
+                "maxItems": 10,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "fields"
+                  ],
+                  "properties": {
+                    "fields": {
+                      "type": "array",
+                      "minItems": 1,
+                      "maxItems": 4,
+                      "uniqueItems": true,
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]{0,39}(\\.[A-Za-z][A-Za-z0-9_]{0,39}){0,3}$"
+                      }
+                    },
+                    "unique": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "fields": {
+          "description": "Values the addon keeps on orders, products and customers, as JSON Schema properties. \"index\": true makes them quick to look up. \"editable\": true (products only) lets staff change them in the backoffice and in product files.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "order": {
+              "$ref": "#/definitions/fields"
+            },
+            "product": {
+              "$ref": "#/definitions/fields"
+            },
+            "customer": {
+              "$ref": "#/definitions/fields"
+            }
+          }
+        }
+      }
+    },
+    "backoffice": {
+      "description": "What the addon adds to the backoffice. Its pages run in a frame of their own that can't reach the backoffice; everything else is drawn by OpenShop.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "folder": {
+          "description": "The folder with everything the addon's pages load. Nothing outside it can be opened. Needed for screens, panels and cards.",
+          "$ref": "#/definitions/file"
+        },
+        "screens": {
+          "description": "Whole screens, with an entry in the menu.",
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title",
+              "file"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40,
+                "pattern": "\\S"
+              },
+              "file": {
+                "$ref": "#/definitions/page"
+              },
+              "permission": {
+                "description": "Which staff see it. Without it: only the owner (screens, cards), or everyone who sees the record (panels, buttons).",
+                "enum": [
+                  "owner",
+                  "catalog.view",
+                  "catalog.stock",
+                  "catalog.manage",
+                  "orders.view",
+                  "orders.fulfil",
+                  "orders.payments",
+                  "orders.cancel",
+                  "customers.view",
+                  "customers.manage",
+                  "customers.delete",
+                  "customers.accounts",
+                  "discounts.view",
+                  "discounts.manage",
+                  "discounts.codes",
+                  "pages.manage",
+                  "insights.view",
+                  "settings.manage"
+                ]
+              },
+              "actions": {
+                "description": "The functions of the addon's code (export default { actions }) this page may call.",
+                "type": "array",
+                "maxItems": 50,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-zA-Z0-9]{0,39}$"
+                }
+              }
+            }
+          }
+        },
+        "panels": {
+          "description": "Parts of the page of an order, a product or a customer.",
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title",
+              "file",
+              "on"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40,
+                "pattern": "\\S"
+              },
+              "file": {
+                "$ref": "#/definitions/page"
+              },
+              "on": {
+                "enum": [
+                  "order",
+                  "product",
+                  "customer"
+                ]
+              },
+              "permission": {
+                "description": "Which staff see it. Without it: only the owner (screens, cards), or everyone who sees the record (panels, buttons).",
+                "enum": [
+                  "owner",
+                  "catalog.view",
+                  "catalog.stock",
+                  "catalog.manage",
+                  "orders.view",
+                  "orders.fulfil",
+                  "orders.payments",
+                  "orders.cancel",
+                  "customers.view",
+                  "customers.manage",
+                  "customers.delete",
+                  "customers.accounts",
+                  "discounts.view",
+                  "discounts.manage",
+                  "discounts.codes",
+                  "pages.manage",
+                  "insights.view",
+                  "settings.manage"
+                ]
+              },
+              "actions": {
+                "description": "The functions of the addon's code (export default { actions }) this page may call.",
+                "type": "array",
+                "maxItems": 50,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-zA-Z0-9]{0,39}$"
+                }
+              }
+            }
+          }
+        },
+        "cards": {
+          "description": "Parts of the start page, which appears when there is one for you.",
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title",
+              "file"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40,
+                "pattern": "\\S"
+              },
+              "file": {
+                "$ref": "#/definitions/page"
+              },
+              "permission": {
+                "description": "Which staff see it. Without it: only the owner (screens, cards), or everyone who sees the record (panels, buttons).",
+                "enum": [
+                  "owner",
+                  "catalog.view",
+                  "catalog.stock",
+                  "catalog.manage",
+                  "orders.view",
+                  "orders.fulfil",
+                  "orders.payments",
+                  "orders.cancel",
+                  "customers.view",
+                  "customers.manage",
+                  "customers.delete",
+                  "customers.accounts",
+                  "discounts.view",
+                  "discounts.manage",
+                  "discounts.codes",
+                  "pages.manage",
+                  "insights.view",
+                  "settings.manage"
+                ]
+              },
+              "actions": {
+                "description": "The functions of the addon's code (export default { actions }) this page may call.",
+                "type": "array",
+                "maxItems": 50,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-zA-Z0-9]{0,39}$"
+                }
+              }
+            }
+          }
+        },
+        "buttons": {
+          "description": "Buttons for the orders, products or customers someone has selected in a list, and on the page of one. They run an action, open one of the addon's screens with the selection, or both.",
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title",
+              "on"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40,
+                "pattern": "\\S"
+              },
+              "on": {
+                "enum": [
+                  "order",
+                  "product",
+                  "customer"
+                ]
+              },
+              "action": {
+                "description": "A function of the addon's code (export default { actions }). It gets { ids } and may return a short text to show.",
+                "type": "string",
+                "pattern": "^[a-z][a-zA-Z0-9]{0,39}$"
+              },
+              "opens": {
+                "description": "The id of one of the addon's screens. It finds the selection in (await openshop.ready).selection.",
+                "type": "string",
+                "maxLength": 40
+              },
+              "permission": {
+                "description": "Which staff see it. Without it: only the owner (screens, cards), or everyone who sees the record (panels, buttons).",
+                "enum": [
+                  "owner",
+                  "catalog.view",
+                  "catalog.stock",
+                  "catalog.manage",
+                  "orders.view",
+                  "orders.fulfil",
+                  "orders.payments",
+                  "orders.cancel",
+                  "customers.view",
+                  "customers.manage",
+                  "customers.delete",
+                  "customers.accounts",
+                  "discounts.view",
+                  "discounts.manage",
+                  "discounts.codes",
+                  "pages.manage",
+                  "insights.view",
+                  "settings.manage"
+                ]
+              }
+            }
+          }
+        },
+        "lists": {
+          "description": "What the lists of orders, products and customers show of the values the addon keeps on them.",
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "order": {
+              "$ref": "#/definitions/listParts"
+            },
+            "product": {
+              "$ref": "#/definitions/listParts"
+            },
+            "customer": {
+              "$ref": "#/definitions/listParts"
+            }
+          }
+        }
+      },
+      "minProperties": 1
+    },
+    "checkout": {
+      "description": "What the addon does in the checkout. Its code answers for all of it (export default { checkout }).",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "steps": {
+          "description": "Steps the shopper goes through. What they ask is decided by the code, each time.",
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "pattern": "\\S"
+              },
+              "after": {
+                "description": "The step it comes after: start, contact, address (the default), or a step of an addon, for example acme.parcel:delivery.",
+                "type": "string",
+                "maxLength": 120,
+                "pattern": "^(start|contact|address|[a-z][a-z0-9.-]*(:[a-z][a-z0-9-]*)?)$"
+              },
+              "replaces": {
+                "description": "The step of OpenShop it takes the place of. The code has to hand over what that step asks for.",
+                "enum": [
+                  "contact",
+                  "address"
+                ]
+              },
+              "component": {
+                "description": "A Svelte component that shows the step instead of OpenShop's form. It runs in your customers' browsers.",
+                "type": "string",
+                "maxLength": 200,
+                "pattern": "^[^/]+/.+\\.svelte$"
+              }
+            }
+          }
+        },
+        "charges": {
+          "description": "Amounts the code may add to the total. The kind says what an amount is for, so that offers and reports can tell: use delivery, payment or wrapping if one of them fits.",
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "title"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,29}$"
+              },
+              "title": {
+                "description": "For the owner, for example Delivery.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "pattern": "\\S"
+              },
+              "options": {
+                "description": "What can be chosen, when it is always the same: offers can be for one of them, with the tag \"kind.option\" (delivery.express). Options that depend on the settings come from the addon's chargeOptions().",
+                "type": "array",
+                "maxItems": 50,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "title"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+                    },
+                    "title": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80,
+                      "pattern": "\\S"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "storefront": {
+      "description": "What the addon shows in the shop: blocks the owner places on pages, and blocks that appear by themselves in certain places.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "blocks": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "title",
+              "component"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 60,
+                "pattern": "\\S"
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "component": {
+                "description": ".svelte or .js: interactive, runs in the visitor's browser (Svelte is also drawn in advance). .astro: drawn in advance, plain HTML.",
+                "$ref": "#/definitions/component"
+              },
+              "settings": {
+                "description": "What the owner fills in for each place the block is in, as JSON Schema.",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "slots": {
+          "description": "Places in the shop where a block appears without anyone placing it. The owner can turn each off.",
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "slot",
+              "block"
+            ],
+            "properties": {
+              "slot": {
+                "enum": [
+                  "page.top",
+                  "page.bottom",
+                  "product.after-buy",
+                  "product.bottom",
+                  "category.top",
+                  "category.bottom",
+                  "cart.items",
+                  "cart.summary",
+                  "checkout.summary",
+                  "order.details"
+                ]
+              },
+              "block": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,39}$"
+              },
+              "settings": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "actions": {
+          "description": "Functions of the code (shopActions) that the blocks may call from a visitor's browser.",
+          "type": "array",
+          "maxItems": 30,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9]{0,39}$"
+          }
+        }
+      }
+    },
+    "theme": {
+      "description": "Which component draws what. Whatever isn't named looks as it does without the theme.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "layout": {
+          "description": "What is around every page: it gets the page in its <slot />.",
+          "$ref": "#/definitions/astro"
+        },
+        "styles": {
+          "description": "Stylesheets for every page, after OpenShop's own.",
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "\\.css$"
+          }
+        },
+        "pages": {
+          "description": "Each gets OpenShop's version of the page in its <slot />.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "home": {
+              "$ref": "#/definitions/astro"
+            },
+            "page": {
+              "$ref": "#/definitions/astro"
+            },
+            "product": {
+              "$ref": "#/definitions/astro"
+            },
+            "category": {
+              "$ref": "#/definitions/astro"
+            },
+            "search": {
+              "$ref": "#/definitions/astro"
+            },
+            "cart": {
+              "$ref": "#/definitions/astro"
+            },
+            "checkout": {
+              "$ref": "#/definitions/astro"
+            },
+            "order": {
+              "$ref": "#/definitions/astro"
+            },
+            "account": {
+              "$ref": "#/definitions/astro"
+            },
+            "setPassword": {
+              "$ref": "#/definitions/astro"
+            },
+            "message": {
+              "$ref": "#/definitions/astro"
+            }
+          }
+        },
+        "look": {
+          "description": "Colours, font and corners that go with the theme. The owner decides whether to use them.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "primary": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "text": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "bg": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "surface": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "accent": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "font": {
+              "enum": [
+                "editorial",
+                "grotesk",
+                "poster",
+                "classic"
+              ]
+            },
+            "radius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "url": {
+      "type": "string",
+      "maxLength": 300,
+      "pattern": "^https://[^\\s\"'<>]+$"
+    },
+    "file": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "script": {
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "\\.m?js$"
+    },
+    "fields": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 20,
+      "propertyNames": {
+        "pattern": "^[a-z][a-zA-Z0-9]{0,39}$"
+      },
+      "additionalProperties": {
+        "type": "object"
+      }
+    },
+    "page": {
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "\\.html$"
+    },
+    "component": {
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^[^/]+/.+\\.(svelte|astro|m?js)$"
+    },
+    "astro": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "\\.astro$"
+    },
+    "listParts": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "columns": {
+          "description": "Names of fields (storage.fields) shown as columns.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 40
+          }
+        },
+        "filters": {
+          "description": "Names of fields people can filter by: choices and yes/no.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 40
+          }
+        }
+      }
+    }
+  }
+}

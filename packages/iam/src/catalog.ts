@@ -44,4 +44,4 @@ export const permission = (id: string): PermissionDef | undefined => BY_ID.get(i
 export const isPermissionId = (id: string): id is PermissionId => BY_ID.has(id);
 
 /** Functions only the owner (sudo) can use. Not grantable. */
-export const SUDO_FUNCTIONS = ["Team and invitations", "Permission groups", "Activity log", "Security settings (password policies, activity retention)"];
+export const SUDO_FUNCTIONS = ["Team and invitations", "Permission groups", "Activity log", "Addons (install, upgrade, remove)", "Security settings (password policies, activity retention)"];

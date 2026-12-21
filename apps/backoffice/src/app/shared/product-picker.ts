@@ -1,6 +1,7 @@
 import { Component, computed, effect, inject, input, model, output, signal, untracked } from '@angular/core';
 import { ApiService, ProductSummary } from '../api.service';
 import { UI } from '../config';
+import { MoneyPipe } from '../money';
 
 /**
  * Typeahead product picker: searches the catalogue on the server (so it stays fast with any number of products) and
@@ -9,6 +10,7 @@ import { UI } from '../config';
  */
 @Component({
   selector: 'app-product-picker',
+  imports: [MoneyPipe],
   template: `
     @if (!single() && selected().length) {
       <div class="chips picked">
@@ -23,10 +25,10 @@ import { UI } from '../config';
       <div class="pick-results" role="listbox">
         @for (p of results(); track p.id) {
           @if (single()) {
-            <button type="button" class="pick-row" role="option" (click)="choose(p)"><span>{{ p.name }}@if (p.sku) { <small class="mono">{{ p.sku }}</small> }</span><small>€{{ p.price.toFixed(2) }}@if (!p.active) { · hidden }</small></button>
+            <button type="button" class="pick-row" role="option" (click)="choose(p)"><span>{{ p.name }}@if (p.sku) { <small class="mono">{{ p.sku }}</small> }</span><small>{{ p.price | money }}@if (!p.active) { · hidden }</small></button>
           } @else {
             <div class="pick-line">
-              <label class="pick-row"><input type="checkbox" [checked]="selected().includes(p.id)" (change)="toggle(p)"><span>{{ p.name }}@if (p.sku) { <small class="mono">{{ p.sku }}</small> }</span><small>€{{ p.price.toFixed(2) }}@if (!p.active) { · hidden }</small></label>
+              <label class="pick-row"><input type="checkbox" [checked]="selected().includes(p.id)" (change)="toggle(p)"><span>{{ p.name }}@if (p.sku) { <small class="mono">{{ p.sku }}</small> }</span><small>{{ p.price | money }}@if (!p.active) { · hidden }</small></label>
               @if (p.variantGroupId) { <button type="button" class="btn sm ghost" (click)="addVariants(p.variantGroupId)" [attr.aria-label]="'Add all variants of ' + p.name">+ all variants</button> }
             </div>
           }

@@ -22,7 +22,7 @@ test("defaults: starts now (shop time), never ends, active, everyone, guests all
   assert.deepEqual(d.target, { type: "all" });
   assert.equal(d.access.requiresSignIn, false);
   assert.equal(d.declinable, false);
-  assert.equal(d.combinable, false);
+  assert.deepEqual(d.together, { products: true, productCodes: true, costs: true, costCodes: true });
 });
 
 test("shop time zone decides the instant: midnight Lisbon is the same instant everywhere", () => {
@@ -95,7 +95,7 @@ test("non-object input and wrong nested types are rejected", () => {
   assert.deepEqual(errorsOf("nope"), [""]);
   assert.deepEqual(errorsOf({ ...base, audience: "everyone" }), ["audience"]);
   assert.deepEqual(errorsOf({ ...base, target: [] }), ["target"]);
-  assert.deepEqual(errorsOf({ ...base, combinable: "yes" }), ["combinable"]);
+  assert.deepEqual(errorsOf({ ...base, together: { products: "yes" } }), ["together.products"]);
   assert.deepEqual(errorsOf({ ...base, target: { type: "products", productIds: "p1" } }), ["target.productIds"]);
   assert.deepEqual(errorsOf({ ...base, audience: { type: "customers", customerIds: Array.from({ length: 1001 }, (_, i) => `c${i}`) } }), ["audience.customerIds"]);
 });

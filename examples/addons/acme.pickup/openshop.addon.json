@@ -1,0 +1,15 @@
+{
+  "$schema": "../../../packages/addons/openshop.addon.schema.json",
+  "manifestVersion": 1,
+  "id": "acme.pickup",
+  "type": "extension",
+  "name": "Acme Pickup",
+  "description": "Customers collect their order: a step that takes the place of the delivery address.",
+  "version": "1.0.0",
+  "developer": { "name": "Acme", "url": "https://acme.example" },
+  "license": "MIT",
+  "openshop": "^0.2.2",
+  "capabilities": { "checkout": ["steps", "replaceSteps"] },
+  "main": "index.js",
+  "checkout": { "steps": [{ "id": "where", "title": "Where do you collect it?", "replaces": "address" }] }
+}

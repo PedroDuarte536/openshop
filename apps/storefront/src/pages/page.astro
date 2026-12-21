@@ -1,0 +1,8 @@
+---
+// Pages designed in the page builder: the front page and everything under /s/.
+import Built from "../components/Built.astro";
+import Page from "../components/Page.astro";
+import type { PageOf } from "../lib/data.ts";
+const page = Astro.locals.page as PageOf<"page">;
+---
+<Page as={page.home ? "home" : "page"}><Built design={page.design} /></Page>

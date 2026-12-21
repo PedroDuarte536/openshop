@@ -36,6 +36,8 @@ export const toCents = (n: number) => Math.round(n * 100);
 export interface ProductInput {
   name?: unknown; price?: unknown; active?: unknown; stock?: unknown; categoryId?: unknown; description?: unknown; images?: unknown;
   sku?: unknown; type?: unknown; attributes?: unknown; bundle?: unknown;
+  /** Values addons keep on products: addon id -> key -> value (see addon-values.ts). */
+  addonValues?: unknown;
 }
 
 /**

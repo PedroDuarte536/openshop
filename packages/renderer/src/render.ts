@@ -1,8 +1,8 @@
 import { BASE_CSS, bgIsDark, hideRules, responsiveBlocks, themeVars } from "./css.ts";
 import { iconSvg } from "./icons.ts";
 import { FONTS, ART } from "./presets.ts";
-import { DEFAULT_THEME, SHOP_SCRIPT, esc, normalizeDoc, normTheme, safeColor, safeImage, safeProductLink, safeShopLink, safeUrl } from "./model.ts";
-import type { ArtKey, IconKey, Node, PageDoc, ProductCard, RenderContext, RenderOptions, SearchState, Theme } from "./model.ts";
+import { esc, normalizeDoc, normTheme, safeColor, safeImage, safeProductLink, safeShopLink, safeUrl } from "./model.ts";
+import type { ArtKey, IconKey, Node, PageDoc, ProductCard, RenderContext, RenderOptions, SearchState, Theme, WidgetType } from "./model.ts";
 
 const SAMPLE: ProductCard[] = [
   { name: "Linen mug", price: 24 }, { name: "Stoneware bowl", price: 38 }, { name: "Bud vase", price: 29 }, { name: "Dune plate", price: 32 },
@@ -34,7 +34,7 @@ const SAMPLE_CTX: Required<Omit<RenderContext, "results">> & { results: ProductC
     ],
     inBundles: [{ name: "Breakfast set", price: 59 }, { name: "Tea for two", price: 72 }],
   },
-  category: { name: "Mugs", slug: "mugs" }, query: "mug",
+  shopName: "Your shop", category: { name: "Mugs", slug: "mugs" }, query: "mug",
   categories: [{ name: "Mugs", slug: "mugs" }, { name: "Bowls", slug: "bowls" }, { name: "Vases", slug: "vases" }, { name: "Plates", slug: "plates" }],
   results: SAMPLE, search: SAMPLE_SEARCH,
 };
@@ -202,7 +202,21 @@ function widget(n: Node, ctx: Ctx): string {
       const pr = ctx.data.product; if (!pr) return "";
       const out = pr.stock !== undefined && pr.stock <= 0;
       const qty = p.qty && !out ? `<input class="os-qty" type="number" name="qty" value="1" min="1" max="${Math.min(pr.stock ?? 99, 99)}" aria-label="Quantity">` : `<input type="hidden" name="qty" value="1">`;
-      return `<form ${root(n, ctx, "os-atc")} method="post" action="/shop/cart/add"><input type="hidden" name="productId" value="${esc(pr.id)}">${qty}<button class="os-btn os-btn--solid os-btn--lg"${out ? " disabled" : ""}${ctx.editor ? ' type="button"' : ""}${ed(ctx, "label")}>${out ? "Out of stock" : esc(p.label)}</button></form>`;
+      return `<form ${root(n, ctx, "os-atc")} data-os-add="${esc(pr.id)}">${qty}<button class="os-btn os-btn--solid os-btn--lg"${out ? " disabled" : ""}${ctx.editor ? ' type="button"' : ""}${ed(ctx, "label")}>${out ? "Out of stock" : esc(p.label)}</button></form>${ctx.opts.marks ? "<!--os:slot:product.after-buy-->" : ""}`;
+    }
+    case "addonBlock": {
+      if (ctx.opts.marks) return `<div ${root(n, ctx, "os-block")}><!--os:block:${n.id}--></div>`;
+      const title = ctx.opts.blockTitle?.(p.block);
+      return ctx.editor || ctx.opts.sample ? `<div ${root(n, ctx, "os-note")}>${title ? `${esc(title)}: see it in the shop` : "Nothing is shown here: the addon this came from is off or was removed"}</div>` : "";
+    }
+    case "shopName": {
+      const name = ctx.data.shopName ?? "", inner = p.src ? `<img src="${esc(p.src)}" alt="${esc(name)}" style="height:${p.height}px">` : esc(name);
+      return ctx.editor ? `<span ${root(n, ctx, "os-name")}>${inner}</span>` : `<a ${root(n, ctx, "os-name")} href="/">${inner}</a>`;
+    }
+    case "cartLink": {
+      // How many things are in the cart is filled in by the storefront script.
+      const inner = `${p.icon ? iconSvg("cart") : ""}<span${ed(ctx, "label")}>${esc(p.label)}</span><span class="os-cart-n" data-os-cart-count${ctx.editor || ctx.opts.sample ? ">2" : " hidden>"}</span>`;
+      return ctx.editor ? `<span ${root(n, ctx, "os-btn os-btn--ghost os-btn--sm os-cartl")}>${inner}</span>` : `<a ${root(n, ctx, "os-btn os-btn--ghost os-btn--sm os-cartl")} href="/shop/cart">${inner}</a>`;
     }
     case "searchBox":
       return `<form ${root(n, ctx, "os-search")} method="get" action="/search" role="search"><input type="search" name="q" value="${esc(ctx.data.query ?? "")}" placeholder="${esc(p.placeholder)}" aria-label="Search"><button class="os-btn os-btn--solid"${ctx.editor ? ' type="button"' : ""}${ed(ctx, "button")}>${esc(p.button)}</button></form>`;
@@ -295,11 +309,6 @@ function section(n: Node, ctx: Ctx): string {
   return `<section ${root(n, ctx, `os-section${full}`)}><div class="os-inner"><div class="os-grid">${(n.children ?? []).map((c) => column(c, ctx)).join("")}</div></div></section>`;
 }
 
-/** The currency for the storefront script, and the script itself (published pages only). */
-function shopHead(t: Theme, script: boolean | undefined): string {
-  return script ? `<meta name="os-currency" content="${esc(t.currency)}"><script src="${SHOP_SCRIPT}" defer></script>` : "";
-}
-
 /** Fills in each column's default width (equal share) so CSS and editor agree. */
 function withDefaults(doc: PageDoc): PageDoc {
   return {
@@ -314,7 +323,7 @@ function withDefaults(doc: PageDoc): PageDoc {
 
 const stripUndefined = (o: RenderContext): RenderContext => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as RenderContext;
 
-export interface RenderedParts { head: string; css: string; body: string }
+export interface RenderedParts { head: string; css: string; body: string; top: string; bottom: string }
 
 /** Head tags + CSS + body markup separately, so the editor can swap them in place without reloading its iframe. */
 export function renderParts(input: PageDoc, opts: RenderOptions = {}): RenderedParts {
@@ -323,25 +332,33 @@ export function renderParts(input: PageDoc, opts: RenderOptions = {}): RenderedP
   const sample = !!opts.editor || !!opts.sample;
   const data: RenderContext = { ...(sample ? SAMPLE_CTX : {}), ...stripUndefined(opts.context ?? {}) };
   const ctx: Ctx = { editor: !!opts.editor, theme, opts, data };
+  const [top, bottom] = [opts.around?.top, opts.around?.bottom].map((nodes) => withDefaults(normalizeDoc({ title: "", nodes: nodes ?? [] })).nodes);
+  const draw = (nodes: Node[], c: Ctx) => nodes.map((s) => section(s, c)).join(""), still: Ctx = { ...ctx, editor: false, opts: { ...opts, sample: true } };
+  return { head: fontLinks(theme), css: themeVars(theme) + BASE_CSS + rulesOf([...top, ...doc.nodes, ...bottom], ctx.editor), body: draw(doc.nodes, ctx), top: draw(top, still), bottom: draw(bottom, still) };
+}
+
+/** One widget on its own, for themes that draw a page themselves. `id` names it on the page. */
+export function renderWidget(type: WidgetType, props: Record<string, unknown>, opts: RenderOptions & { id: string; theme: Theme }): string {
+  const doc = normalizeDoc({ title: "", nodes: [{ id: `${opts.id}s`, type: "section", children: [{ id: `${opts.id}c`, type: "column", children: [{ id: opts.id, type, props }] }] }] });
+  return widget(doc.nodes[0].children![0].children![0], { editor: false, theme: normTheme(opts.theme), opts, data: stripUndefined(opts.context ?? {}) });
+}
+
+function rulesOf(nodes: Node[], editor: boolean): string {
   const flat: Node[] = [];
   const walk = (ns: Node[]) => ns.forEach((n) => { flat.push(n); if (n.children) walk(n.children); });
-  walk(doc.nodes);
-  const css = themeVars(theme) + BASE_CSS + responsiveBlocks(doc.nodes) + flat.map((n) => hideRules(n, ctx.editor)).join("");
-  const head = `<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${FONTS[theme.font].href}">`;
-  return { head, css, body: doc.nodes.map((s) => section(s, ctx)).join("") };
+  walk(nodes);
+  return responsiveBlocks(nodes) + flat.map((n) => hideRules(n, editor)).join("");
 }
+/**
+ * The rules of several designs that are shown on one page (its header, its content and its footer). They have to be
+ * written together: what applies to small screens comes after everything else.
+ */
+export const designCss = (...designs: Node[][]) => rulesOf(designs.flatMap((nodes) => withDefaults(normalizeDoc({ title: "", nodes })).nodes), false);
 
-/** Pure function: page document in, a complete static HTML document (no JS) out. */
+export const fontLinks = (t: Theme) => `<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${FONTS[t.font].href}">`;
+
+/** A complete HTML document on its own: previews and thumbnails in the backoffice. The shop's pages are made by apps/storefront. */
 export function renderPage(doc: PageDoc, opts: RenderOptions = {}): string {
   const { head, css, body } = renderParts(doc, opts);
-  const title = normalizeDoc(doc).title;
-  const canonical = opts.meta?.canonical ? safeShopLink(opts.meta.canonical) : "#";
-  const meta = (opts.meta?.noindex ? `<meta name="robots" content="noindex,follow">` : "") + (canonical !== "#" ? `<link rel="canonical" href="${esc(canonical)}">` : "");
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>${meta}${head}${shopHead(normTheme(normalizeDoc(doc).theme), opts.shopScript && !opts.editor)}<style>${css}</style></head><body class="os${opts.editor ? " os-editor" : ""}"><main>${body}</main></body></html>`;
-}
-
-/** Shell for storefront pages (shop, cart, checkout) so they share the theme and fonts. */
-export function renderDocument(title: string, bodyHtml: string, theme: Partial<Theme> = DEFAULT_THEME, opts: { shopScript?: boolean } = {}): string {
-  const t = normTheme(theme);
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="${FONTS[t.font].href}">${shopHead(t, !!opts.shopScript)}<style>${themeVars(t)}${BASE_CSS}</style></head><body class="os"><nav class="os-shell-nav"><a href="/">Home</a><a href="/shop">Shop</a><a href="/shop/cart">Cart</a><a href="/shop/account">Account</a></nav><main class="os-shell">${bodyHtml}</main></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(normalizeDoc(doc).title)}</title>${head}<style>${css}</style></head><body class="os${opts.editor ? " os-editor" : ""}"><main>${body}</main></body></html>`;
 }

@@ -1,8 +1,10 @@
 import { randomBytes } from "node:crypto";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import type { DataStore } from "@openshop/db";
-import { openDb, type Order, type Product } from "./types.ts";
+import { StoreBusyError } from "@openshop/db/switchable";
+import { openDb, type Order } from "./types.ts";
 import type { PermissionId, Requirement } from "@openshop/iam";
+import type { Node } from "@openshop/renderer";
 import { registerProductAdmin } from "./catalogue/products.ts";
 import { registerAttributeAdmin } from "./catalogue/attributes.ts";
 import { registerVariantAdmin } from "./catalogue/variant-routes.ts";
@@ -12,16 +14,26 @@ import type { RemoteOptions } from "./catalogue/import/remote.ts";
 import { permissioned } from "./catalogue/access.ts";
 import { publicProduct } from "./catalogue/model.ts";
 import { catalogueChanged } from "./catalogue/meta.ts";
-import { OrderError, placeOrder, setOrderStatus } from "./orders.ts";
-import { ensureSystemPages, migratePages, renderStored, RENDERER_VERSION } from "./pages.ts";
+import { OrderError, setOrderStatus } from "./orders.ts";
+import { cleanPage, ensureSystemPages, type PageInput } from "./pages.ts";
 import { registerUploadParsers, registerUploadRead, saveUpload } from "./uploads.ts";
-import { PAGE_CSP, registerStorefront } from "./storefront.ts";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createSite, type SiteConfig } from "./site/site.ts";
+import { blocksNow, checkBlocks, partsNow } from "./site/addons.ts";
+import { registerPreview, registerThemes } from "./site/themes.ts";
+import { registerSite, registerSiteAdmin } from "./site/routes.ts";
+import { createCheckoutAddons } from "./checkout/addons.ts";
+import { createCheckout } from "./checkout/checkout.ts";
+import { registerSettingsAdmin } from "./settings-admin.ts";
 import { createPricingService } from "./pricing-service.ts";
+import { registerCosts, rememberCosts } from "./costs.ts";
 import { registerDiscountAdmin } from "./discounts.ts";
+import { registerOfferGroups } from "./offer-groups.ts";
 import { registerShopApi } from "./shop-api.ts";
-import { migrateIdentities } from "./migrations.ts";
+import { migrateIdentities, migrateOffers, migrateSite } from "./migrations.ts";
 import { createAccounts } from "./accounts.ts";
-import { registerAccountPages } from "./account-pages.ts";
+import { registerAccountApi } from "./account-api.ts";
 import { registerCustomersAdmin } from "./customers-admin.ts";
 import { registerInsights } from "./insights.ts";
 import { CONFIG } from "./config.ts";
@@ -32,6 +44,15 @@ import { createStaff } from "./staff.ts";
 import { registerStaffAuth, registerStaffSelf } from "./staff-auth.ts";
 import { registerStaffAdmin } from "./staff-admin.ts";
 import { getSecurity } from "./security.ts";
+import { registerAddonAdmin } from "./addons/routes.ts";
+import { createAddons } from "./addons/service.ts";
+import { createStorage } from "./addons/storage.ts";
+import type { Database } from "./database/database.ts";
+import { shopIndexes } from "./database/indexes.ts";
+import { registerDatabaseAdmin } from "./database/routes.ts";
+import { registerAddonUi } from "./addons/ui.ts";
+import { flushProducts } from "./events.ts";
+import type { AddonConfig } from "./addons/types.ts";
 
 declare module "fastify" {
   interface FastifyRequest { userId?: string }
@@ -60,6 +81,12 @@ export interface AppOptions {
    * X-Forwarded-For. Without it, behind a proxy every visitor has the proxy's address (sign-in limits, activity log).
    */
   trustProxy?: boolean | string;
+  /** Where addons live and how their dependencies are downloaded (ADDONS_DIR, ADDON_DEVELOPER_MODE, ADDON_NPM_*). */
+  addons?: Partial<AddonConfig>;
+  /** Where the shop's finished pages are (SITE_DIR), and whether they are made in advance (always, on a real server). */
+  site?: Partial<SiteConfig>;
+  /** The shop's database can be exchanged for another (see database/database.ts). `store` is what its `open` returned. */
+  database?: Database;
 }
 
 /**
@@ -78,26 +105,25 @@ const categorySchema = {
 } as const;
 const pageSchema = {
   type: "object", required: ["slug", "title", "nodes"], additionalProperties: false,
-  properties: { slug: { type: "string", pattern: "^[a-z0-9-]+$" }, title: { type: "string", minLength: 1 }, theme: { type: "object" }, nodes: { type: "array" } },
-} as const;
-const orderSchema = {
-  type: "object", required: ["items", "customer"], additionalProperties: false,
-  properties: {
-    items: { type: "array", minItems: 1, maxItems: CONFIG.orders.maxLines, items: { type: "object", required: ["productId", "qty"], additionalProperties: false, properties: { productId: { type: "string" }, qty: { type: "integer" } } } },
-    customer: { type: "object", required: ["name", "email", "address"], additionalProperties: false, properties: { name: { type: "string", minLength: 1, maxLength: 200 }, email: { type: "string", format: "email" }, address: { type: "string", minLength: 1, maxLength: 1000 } } },
-    codes: { type: "array", maxItems: 1, items: { type: "string", maxLength: 64 } },
-    quote: { type: "string", maxLength: 40 },
-    selection: { type: "object", additionalProperties: false, properties: { scenario: { type: ["string", "null"], enum: ["automatic", "code", null] }, declined: { type: "array", maxItems: 20, items: { type: "string", maxLength: 64 } } } },
-  },
+  properties: { slug: { type: "string", pattern: "^[a-z0-9-]+$", maxLength: 80 }, title: { type: "string", minLength: 1 }, theme: { type: ["object", "null"] }, layout: { enum: ["shop", "bare"] }, nodes: { type: "array" } },
 } as const;
 
 export function buildApp(store: DataStore, opts: AppOptions = {}) {
   const secret = opts.authSecret ?? randomBytes(32).toString("hex");
   const uploadDir = opts.uploadDir ?? "uploads";
   const db = openDb(store);
+  // maxParamLength: signed addresses of addon pages are longer than the default of 100.
   // Repeated query parameters keep their last value (never an array), so a crafted URL can't reach a handler or a
   // database filter with an unexpected type.
-  const app = Fastify({ logger: false, bodyLimit: CONFIG.http.bodyLimitBytes, ...(opts.trustProxy !== undefined ? { trustProxy: opts.trustProxy } : {}), routerOptions: { querystringParser: (s: string) => Object.fromEntries(new URLSearchParams(s)) } });
+  // pluginTimeout: the first start with a big database makes its indexes, which can take minutes.
+  const app = Fastify({ logger: false, pluginTimeout: 15 * 60_000, bodyLimit: CONFIG.http.bodyLimitBytes, ...(opts.trustProxy !== undefined ? { trustProxy: opts.trustProxy } : {}), routerOptions: { maxParamLength: 300, querystringParser: (s: string) => Object.fromEntries(new URLSearchParams(s)) } });
+  // What goes wrong inside is for the server's log, not for visitors: a message can name addresses, files or tables.
+  app.setErrorHandler((e: Error & { statusCode?: number; code?: string }, req, reply) => {
+    if (e instanceof StoreBusyError) return reply.code(503).header("retry-after", "60").send({ error: e.message, code: e.code });
+    if (e.statusCode && e.statusCode < 500) return reply.send(e);
+    console.error(`${req.method} ${req.routeOptions.url ?? ""} failed:`, e);
+    return reply.code(e.statusCode ?? 500).send({ error: "Something went wrong on the server. Please try again.", code: "internal" });
+  });
   // Every route, for the route-inventory test (admin routes must declare a permission; anything else is public on purpose).
   const allRoutes: { method: string; url: string }[] = [];
   app.addHook("onRoute", (r) => { for (const m of [r.method].flat()) if (m !== "HEAD") allRoutes.push({ method: m, url: r.url! }); });
@@ -109,21 +135,32 @@ export function buildApp(store: DataStore, opts: AppOptions = {}) {
   const aggregate = createAggregator(db, opts.activityCeiling);
   const authz = createAuthorizer(db, secret, aggregate);
   const staff = createStaff(db, { backofficeUrl: opts.backofficeUrl });
+  const addonConfig: AddonConfig = { dir: "addons", developerMode: false, npm: { blocked: [], audit: "warn" }, secrets: { file: "secrets.key" }, ...opts.addons };
+  const siteConfig: SiteConfig = { dir: join(tmpdir(), "openshop-site"), publish: false, ...opts.site };
+  // What addons draw (a theme, blocks, checkout steps with their own component) is compiled into the shop's pages.
+  const site = createSite(db, siteConfig, (theme) => partsNow(db, (id) => addons.folderOf(id), theme));
+  const addons = createAddons(db, addonConfig, async () => { await rememberCosts(db); pricing.invalidate(); await site.changed(); }, (theme) => site.prepareTheme(theme), opts.database ?? null);
+  const checkout = createCheckout({ db, pricing, addons: createCheckoutAddons(db, addons) });
   const adminRoutes: AdminRoute[] = [];
   app.decorate("adminRoutes", adminRoutes);
   registerUploadParsers(app);
   // Nothing this server sends may be sniffed into another type (e.g. JSON or an upload run as a script).
   app.addHook("onSend", async (_req, reply) => { if (!reply.hasHeader("x-content-type-options")) reply.header("x-content-type-options", "nosniff"); });
-  // One-time upgrades: re-render pages made by an older renderer; count past orders for "first N orders".
+  // One-time upgrades: the shop's look and its header and footer out of the designs; past orders for "first N orders".
   // Staff accounts: upgrade older databases (one owner, everyone else keeps full access); prune old activity hourly.
   let pruner: NodeJS.Timeout | undefined;
-  const prune = async () => { try { await pruneActivity(db, (await getSecurity(db)).activityRetentionDays); } catch (e) { console.error("activity pruning failed", e); } };
+  const prune = async () => {
+    try { await pruneActivity(db, (await getSecurity(db)).activityRetentionDays); } catch (e) { console.error("activity pruning failed", e); }
+    // Carts hold what was typed in the checkout. The cookie that opens them is gone by then.
+    try { await db.carts.deleteWhere({ updatedAt: { $lt: new Date(Date.now() - CONFIG.checkout.keepCartsMs).toISOString() } }); } catch (e) { console.error("old carts not removed", e); }
+  };
   app.addHook("onReady", async () => {
-    await migratePages(db); await migrateIdentities(db); await migrateIam(db, { adminEmail: opts.adminEmail }); await importHousekeeping(db);
+    await shopIndexes(store);
+    await migrateSite(db); await migrateOffers(db); await migrateIdentities(db); await migrateIam(db, { adminEmail: opts.adminEmail }); await importHousekeeping(db);
     await prune();
     pruner = setInterval(prune, 3600_000); pruner.unref();
   });
-  app.addHook("onClose", async () => { if (pruner) clearInterval(pruner); });
+  app.addHook("onClose", async () => { if (pruner) clearInterval(pruner); await flushProducts(db); });
 
   app.get("/health", async () => ({ ok: true }));
 
@@ -138,16 +175,8 @@ export function buildApp(store: DataStore, opts: AppOptions = {}) {
     return list.map((p) => publicProduct(p, defs));
   });
   app.get("/api/shop/categories", async () => db.categories.find({}, { sort: { name: 1 } }));
-  app.post("/api/shop/orders", { schema: { body: orderSchema } }, async (req, reply) => {
-    const b = req.body as { items: { productId: string; qty: number }[]; customer: { name: string; email: string; address: string }; codes?: string[]; quote?: string; selection?: { scenario?: string | null; declined?: string[] } };
-    try {
-      const selection = b.selection ? { scenario: b.selection.scenario ?? null, declined: b.selection.declined ?? [] } : null;
-      return reply.code(201).send(await placeOrder(db, pricing, b.items, b.customer, { codes: b.codes, selection, expectedQuote: b.quote ?? null, account: await accounts.account(req) }));
-    }
-    catch (e) { if (e instanceof OrderError) return reply.code(e.status).send({ error: e.message, ...(e.code ? { code: e.code } : {}), ...(e.details ? { details: e.details } : {}) }); throw e; }
-  });
-  registerShopApi(app, { db, pricing, accounts });
-  registerAccountPages(app, { db, accounts });
+  registerShopApi(app, { db, pricing, accounts, checkout, site, addons });
+  registerAccountApi(app, { db, accounts });
 
   // ---- admin API (everything below requires a valid token) ----
   app.register(async (admin) => {
@@ -173,7 +202,7 @@ export function buildApp(store: DataStore, opts: AppOptions = {}) {
       const b = req.body as { name: string; slug: string };
       if (await db.categories.count({ slug: b.slug })) return reply.code(409).send({ error: "slug exists" });
       const c = await db.categories.insert(b);
-      await catalogueChanged(db, { rerender: false });
+      await catalogueChanged(db);
       return reply.code(201).send(c);
     });
     admin.delete<{ Params: { id: string } }>("/api/categories/:id", perm("catalog.manage"), async (req, reply) => {
@@ -190,7 +219,16 @@ export function buildApp(store: DataStore, opts: AppOptions = {}) {
     });
 
     // orders and customers
-    admin.get("/api/orders", perm("orders.view"), async () => db.orders.find({}, { sort: { createdAt: -1 } }));
+    // Values addons keep on an order come with their names, for whoever may see the order.
+    const addonData = createStorage(db);
+    admin.get("/api/orders", perm("orders.view"), async () => {
+      const [orders, addons] = await Promise.all([db.orders.find({}, { sort: { createdAt: -1 } }), db.addons.find({})]);
+      return orders.map((o) => addonData.present("order", o, addons.map((a) => a.manifest)));
+    });
+    admin.get<{ Params: { id: string } }>("/api/orders/:id", perm("orders.view"), async (req, reply) => {
+      const [o, installed] = await Promise.all([db.orders.get(req.params.id), db.addons.find({})]);
+      return o ? addonData.present("order", o, installed.map((a) => a.manifest)) : notFound(reply);
+    });
     // The permission depends on the target status (and reopening a cancelled order needs "Cancel and reopen" as well).
     admin.patch<{ Params: { id: string } }>("/api/orders/:id", { ...perm({ any: ["orders.fulfil", "orders.payments", "orders.cancel"] }), schema: { body: { type: "object", required: ["status"], additionalProperties: false, properties: { status: { enum: ["pending", "paid", "shipped", "cancelled"] } } } } }, async (req, reply) => {
       const target = (req.body as { status: Order["status"] }).status;
@@ -203,40 +241,49 @@ export function buildApp(store: DataStore, opts: AppOptions = {}) {
       catch (e) { if (e instanceof OrderError) return reply.code(e.status).send({ error: e.message, ...(e.code ? { code: e.code } : {}) }); throw e; }
     });
 
-    // discounts, codes, simulator, settings, audit
+    // discounts, codes, simulator, audit; settings; publishing
     registerDiscountAdmin(admin, { db, pricing, authz });
+    registerCosts(admin, { db, pricing });
+    registerOfferGroups(admin, { db, pricing });
+    registerSettingsAdmin(admin, { db, pricing, site });
+    registerSiteAdmin(admin, { site });
     // customers, accounts and profiles; insights
     registerCustomersAdmin(admin, { db, accounts, pricing, shopUrl: opts.shopUrl, authz });
     registerInsights(admin, { db });
     // staff: me, password, sign-out, beacons (any staff); team, groups, activity, security settings (owner only)
-    registerStaffSelf(admin, { db, staff, secret, aggregate });
+    registerStaffSelf(admin, { db, staff, secret, aggregate, shopUrl: opts.shopUrl });
     registerStaffAdmin(admin, { db, staff });
+    // addons: install, upgrade, remove (owner only)
+    registerAddonAdmin(admin, { db, config: addonConfig, addons, authz, secret });
 
-    // pages: the document is saved cleaned, and HTML is rendered on save
-    type PageBody = { slug: string; title: string; theme?: object; nodes: unknown[] };
-    const save = async (b: PageBody) => {
-      const { doc, html } = await renderStored(db, { title: b.title, theme: b.theme, nodes: b.nodes });
-      return { slug: b.slug, title: doc.title, theme: doc.theme!, nodes: doc.nodes, html, rendererVersion: RENDERER_VERSION };
-    };
+    registerDatabaseAdmin(admin, { db, database: opts.database ?? null, addons });
+
+    registerThemes(admin, { db, addons, site, secret, shopUrl: opts.shopUrl });
+    // What can be put on pages besides the builder's own widgets.
+    admin.get("/api/blocks", perm("pages.manage"), async () => blocksNow(db));
+
+    // pages: designs are stored cleaned. Saving one waits until visitors can see it.
+    const checked = async <T extends { nodes: Node[] }>(p: T): Promise<T> => { const problems = await checkBlocks(db, p.nodes); if (problems.length) throw new Error(problems.join(" ")); return p; };
+    const published = async <T>(saved: T): Promise<T> => { await site.changed(); await site.settled(); return saved; };
     admin.get("/api/pages", perm("pages.manage"), async () => {
       await ensureSystemPages(db);
-      return (await db.pages.find({}, { sort: { slug: 1 } })).map(({ html: _h, nodes: _n, ...p }) => p);
+      return (await db.pages.find({}, { sort: { slug: 1 } })).map(({ nodes: _n, ...p }) => p);
     });
     admin.get<{ Params: { id: string } }>("/api/pages/:id", perm("pages.manage"), async (req, reply) => (await db.pages.get(req.params.id)) ?? notFound(reply));
     admin.post("/api/pages", { ...perm("pages.manage"), schema: { body: pageSchema } }, async (req, reply) => {
-      const b = req.body as PageBody;
+      const b = req.body as PageInput;
       if (await db.pages.count({ slug: b.slug })) return reply.code(409).send({ error: "That address is already used by another page" });
-      try { return reply.code(201).send(await db.pages.insert(await save(b))); }
+      try { return reply.code(201).send(await published(await db.pages.insert(await checked(cleanPage(b))))); }
       catch (e) { return reply.code(400).send({ error: (e as Error).message }); }
     });
     admin.put<{ Params: { id: string } }>("/api/pages/:id", { ...perm("pages.manage"), schema: { body: pageSchema } }, async (req, reply) => {
-      const b = req.body as PageBody;
+      const b = req.body as PageInput;
       const cur = await db.pages.get(req.params.id);
       if (!cur) return notFound(reply);
       const slug = cur.system ? cur.slug : b.slug; // essential pages keep their fixed address
       const [clash] = await db.pages.find({ slug }, { limit: 1 });
       if (clash && clash.id !== cur.id) return reply.code(409).send({ error: "That address is already used by another page" });
-      try { return (await db.pages.update(cur.id, { ...(await save(b)), slug })) ?? notFound(reply); }
+      try { return (await published(await db.pages.update(cur.id, { ...(await checked(cleanPage({ ...b, theme: b.theme === undefined ? cur.theme : b.theme, layout: b.layout ?? cur.layout }))), slug }))) ?? notFound(reply); }
       catch (e) { return reply.code(400).send({ error: (e as Error).message }); }
     });
     // Quick edits from the pages list: change the address or title without opening the builder.
@@ -246,7 +293,7 @@ export function buildApp(store: DataStore, opts: AppOptions = {}) {
       if (cur.system) return reply.code(400).send({ error: "Essential pages have a fixed address" });
       const b = req.body as { slug?: string; title?: string };
       if (b.slug && b.slug !== cur.slug && (await db.pages.count({ slug: b.slug }))) return reply.code(409).send({ error: "That address is already used by another page" });
-      const { html: _h, nodes: _n, ...rest } = (await db.pages.update(cur.id, b))!;
+      const { nodes: _n, ...rest } = (await published(await db.pages.update(cur.id, b)))!;
       return rest;
     });
     admin.delete<{ Params: { id: string } }>("/api/pages/:id", perm("pages.manage"), async (req, reply) => {
@@ -254,21 +301,20 @@ export function buildApp(store: DataStore, opts: AppOptions = {}) {
       if (!cur) return notFound(reply);
       if (cur.system) return reply.code(400).send({ error: "Essential pages can't be deleted" });
       await db.pages.delete(cur.id);
+      await published(null);
       return reply.code(204).send();
     });
   });
 
-  // ---- public delivery ----
+  // ---- addons: their backoffice pages (files only; what they do goes through the admin API) ----
+  registerAddonUi(app, { db, addons, secret });
+  app.addHook("onReady", () => addons.start());
+  app.addHook("onClose", () => addons.close());
+
+  // ---- the shop's pages ----
   registerUploadRead(app, uploadDir);
-  registerStorefront(app, db, pricing, accounts);
-  const CSP = PAGE_CSP;
-  const servePage = async (slug: string, reply: FastifyReply) => {
-    const [page] = await db.pages.find({ slug, system: null }, { limit: 1 });
-    if (!page) return reply.code(404).header("content-security-policy", CSP).type("text/html").send("<h1>Not found</h1>");
-    return reply.header("cache-control", "public, max-age=60").header("content-security-policy", CSP).type("text/html").send(page.html);
-  };
-  app.get<{ Params: { slug: string } }>("/s/:slug", (req, reply) => servePage(req.params.slug, reply));
-  app.get("/", async (_req, reply) => ((await db.pages.count({ slug: "home", system: null })) ? servePage("home", reply) : reply.redirect("/shop")));
+  registerPreview(app, { secret });
+  registerSite(app, { db, site, secret });
 
   return app;
 }

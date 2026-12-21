@@ -100,7 +100,7 @@ export async function createAttribute(db: Db, user: string, b: CreateAttributeIn
   try { d = await db.attributes.insert({ id: key, ...def }); }
   catch (e) { if (e instanceof DuplicateKeyError) throw new CatalogueError(`A property with the key "${key}" already exists.`, 409, "key_taken", [{ field: "key", message: "already used" }]); throw e; }
   await audit(db, user, "create", "attribute", d.id, undefined, d);
-  if (!opts.batch) await catalogueChanged(db, { rerender: false });
+  if (!opts.batch) await catalogueChanged(db);
   return d;
 }
 
@@ -157,7 +157,7 @@ export function registerAttributeAdmin(admin: FastifyInstance, { db }: { db: Db 
       const u = await db.attributes.updateWhere(cur.id, { version: cur.version }, { set, inc: { version: 1 } });
       if (!u) throw new CatalogueError("This property was changed by someone else. Reload it and try again.", 409, "version_conflict");
       await audit(db, userOf(req), "update", "attribute", cur.id, cur, u);
-      await catalogueChanged(db, { rerender: false });
+      await catalogueChanged(db);
       return view(u, usage, diff);
     }));
 

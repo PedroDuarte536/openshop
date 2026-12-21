@@ -1,0 +1,22 @@
+{
+  "name": "@openshop/storefront",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./data": "./src/lib/data.ts",
+    "./types": "./src/lib/types.ts",
+    "./compile": "./tools/compile.ts",
+    "./drawer": "./tools/drawer.ts"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@astrojs/svelte": "^9.0.0",
+    "@openshop/renderer": "*",
+    "astro": "^7.3.0",
+    "svelte": "^5.57.0"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,8 @@
+---
+// "Not found" and everything else that is only a message.
+import Page from "../components/Page.astro";
+import "../styles/shop.css";
+import type { PageOf } from "../lib/data.ts";
+const page = Astro.locals.page as PageOf<"message">;
+---
+<Page as="message"><div class="os-wrap"><h1>{page.heading}</h1><p>{page.text}</p><p><a class="os-btn os-btn--solid os-btn--md" href="/shop">Go to the shop</a></p></div></Page>

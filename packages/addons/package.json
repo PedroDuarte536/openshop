@@ -1,0 +1,23 @@
+{
+  "name": "@openshop/addons",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./openshop.addon.schema.json": "./openshop.addon.schema.json"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-exclude='test/**' --test-coverage-exclude='../../packages/**' test/*.test.ts"
+  },
+  "dependencies": {
+    "@openshop/iam": "*",
+    "ajv": "^8.17.0",
+    "semver": "^7.7.0"
+  },
+  "devDependencies": {
+    "@types/semver": "^7.7.0"
+  },
+  "license": "MIT"
+}

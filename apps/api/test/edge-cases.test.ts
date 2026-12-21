@@ -5,34 +5,24 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SqliteDataStore, type Collection, type DataStore, type Doc } from "@openshop/db";
+import { BatchError, type BatchOp, type DataStore } from "@openshop/db";
+import { intercepted, memoryStore } from "./store.ts";
 import { buildApp } from "../src/app.ts";
 import { ensureAdmin } from "../src/auth.ts";
 import { identityId } from "../src/identity.ts";
 import { openDb } from "../src/types.ts";
+import { linkApi, visitor } from "./shop-helpers.ts";
 
 /** A store whose `collection.method` returns null (a failed guard) on the n-th call: simulates a limit being taken
  *  by another server between the price check and the claim. */
 function faulty(store: DataStore, collection: string, method: "updateWhere", failOn: number): DataStore {
   let calls = 0;
-  return {
-    close: () => store.close(),
-    collection<T extends Doc = Doc>(name: string): Collection<T> {
-      const col = store.collection<T>(name);
-      if (name !== collection) return col;
-      return new Proxy(col, {
-        get(target, prop, recv) {
-          const v = Reflect.get(target, prop, recv);
-          if (prop === method) return async (...args: unknown[]) => (++calls === failOn ? null : (v as (...a: unknown[]) => unknown).apply(target, args));
-          return typeof v === "function" ? v.bind(target) : v;
-        },
-      });
-    },
-  };
+  const s = intercepted(store, (c, m) => (c === collection && m === method && ++calls === failOn ? Promise.resolve(null) : undefined)), batch = store.batch.bind(store);
+  return new Proxy(s, { get: (t, k) => (k === "batch" ? (ops: BatchOp[]) => { const i = ops.findIndex((o) => o.op === method && o.collection === collection); return i >= 0 && ++calls === failOn ? Promise.reject(new BatchError(i)) : batch(ops); } : Reflect.get(t, k)) });
 }
 
 async function make(wrap?: (s: DataStore) => DataStore) {
-  const raw = new SqliteDataStore(":memory:");
+  const raw = memoryStore();
   const store = wrap ? wrap(raw) : raw;
   await ensureAdmin(openDb(raw), "admin@test.io", "pw-123456");
   const app = buildApp(store, { authSecret: "s", uploadDir: mkdtempSync(join(tmpdir(), "up-")) });
@@ -40,12 +30,11 @@ async function make(wrap?: (s: DataStore) => DataStore) {
   const api = (method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE", url: string, payload?: unknown) => app.inject({ method, url, headers: h, ...(payload !== undefined ? { payload: payload as object } : {}) });
   return { app, api, db: openDb(raw) };
 }
-const form = (o: Record<string, string>, cookie?: string) => ({ payload: new URLSearchParams(o).toString(), headers: { "content-type": "application/x-www-form-urlencoded", ...(cookie ? { cookie } : {}) } });
 
 async function setupClaims(c: Awaited<ReturnType<typeof make>>) {
   const p = (await c.api("POST", "/api/products", { name: "Vase", price: 50, stock: 5 })).json();
   const auto = (await c.api("POST", "/api/discounts", { name: "Budget", label: "Budget", effect: { type: "percent", bp: 1000 }, perCustomer: { maxAmountCents: 2000, firstOrders: 1 }, limits: { totalUses: 10 } })).json();
-  const code = (await c.api("POST", "/api/discounts", { name: "Code", label: "Code", trigger: "code", scope: "order", combinable: true, effect: { type: "amountOff", cents: 300 } })).json();
+  const code = (await c.api("POST", "/api/discounts", { name: "Code", label: "Code", trigger: "code", scope: "order", together: { products: true }, effect: { type: "amountOff", cents: 300 } })).json();
   const v = (await c.api("POST", `/api/discounts/${code.id}/codes`, { generate: 1 })).json().items[0];
   return { p, auto, code, v };
 }
@@ -66,7 +55,7 @@ test("checkout rolls back every claim when a later step fails (stock taken meanw
   const s = await setupClaims(c);
   const r = await c.app.inject({ method: "POST", url: "/api/shop/orders", payload: { items: [{ productId: s.p.id, qty: 1 }], customer: { name: "A", email: "a@x.io", address: "x" }, codes: [s.v] } });
   assert.equal(r.statusCode, 409);
-  assert.match(r.json().error, /not enough stock/);
+  assert.match(r.json().error, /There isn't enough/);
   await assertNothingClaimed(c, s, "a@x.io");
   // and the same order goes through once nothing interferes
   const ok = await c.app.inject({ method: "POST", url: "/api/shop/orders", payload: { items: [{ productId: s.p.id, qty: 1 }], customer: { name: "A", email: "a@x.io", address: "x" }, codes: [s.v] } });
@@ -181,30 +170,23 @@ test("storefront edge cases: remove from cart, sign out, account offers list lon
   for (const n of names) ps.push((await c.api("POST", "/api/products", { name: n, price: 10, stock: 9 })).json());
   const cat = (await c.api("POST", "/api/categories", { name: "Cups", slug: "cups" })).json();
   // cart: add two, remove one
-  let r = await c.app.inject({ method: "POST", url: "/shop/cart/add", ...form({ productId: ps[0].id, qty: "1" }) });
-  const cookie = String(r.headers["set-cookie"]).split(";")[0];
-  await c.app.inject({ method: "POST", url: "/shop/cart/add", ...form({ productId: ps[1].id, qty: "2" }, cookie) });
-  r = await c.app.inject({ method: "POST", url: "/shop/cart/remove", ...form({ productId: ps[0].id }, cookie) });
-  assert.equal(r.statusCode, 303);
-  const cart = await c.app.inject({ method: "GET", url: "/shop/cart", headers: { cookie } });
-  assert.doesNotMatch(cart.body, /A1/);
-  assert.match(cart.body, /A2/);
-  assert.equal((await c.app.inject({ method: "POST", url: "/shop/cart/remove", ...form({ productId: "x" }) })).statusCode, 303, "no cart: nothing to do");
+  const v = visitor(c.app), names2 = (cart: { items: { name: string; qty: number }[] }) => cart.items.map((i) => `${i.qty} ${i.name}`);
+  await v.add(ps[0].id);
+  assert.deepEqual(names2(await v.add(ps[1].id, 2)), ["1 A1", "2 A2"]);
+  assert.deepEqual(names2(await v.ok("DELETE", `/api/shop/cart/items/${ps[0].id}`)), ["2 A2"]);
+  assert.deepEqual((await visitor(c.app).ok("DELETE", "/api/shop/cart/items/x")).items, [], "no cart: nothing to do");
 
   // a signed-in member sees long product lists shortened, and category names
   const cust = (await c.api("POST", "/api/customers", { email: "h@x.io", name: "H" })).json();
   const link = (await c.api("POST", `/api/customers/${cust.id}/links`, { purpose: "activate" })).json();
-  const set = await c.app.inject({ method: "POST", url: link.path, ...form({ password: "long enough 1", confirm: "long enough 1" }) });
+  const set = await c.app.inject({ method: "POST", url: linkApi(link.path), payload: { password: "long enough 1" } });
   const session = String(([] as string[]).concat(set.headers["set-cookie"] as string)[0]).split(";")[0];
   await c.api("POST", "/api/discounts", { name: "Many", label: "Many", access: { requiresSignIn: true }, target: { type: "products", productIds: ps.map((p) => p.id) }, effect: { type: "percent", bp: 500 } });
   await c.api("POST", "/api/discounts", { name: "Cat", label: "Cat", audience: { type: "customers", customerIds: [cust.id] }, target: { type: "categories", categoryIds: [cat.id] }, effect: { type: "percent", bp: 500 } });
-  const offers = (await c.app.inject({ method: "GET", url: "/api/shop/account/offers", headers: { cookie: session } })).json().offers;
+  const offers = (await c.app.inject({ method: "GET", url: "/api/shop/account", headers: { cookie: session } })).json().offers;
   assert.deepEqual(offers.map((o: { appliesTo: string }) => o.appliesTo).sort(), ["A1, A2, A3 and 2 more", "Cups"]);
   // sign out clears the cookie
-  const out = await c.app.inject({ method: "POST", url: "/shop/account/logout", headers: { cookie: session } });
-  assert.equal(out.statusCode, 303);
+  const out = await c.app.inject({ method: "POST", url: "/api/shop/account/logout", headers: { cookie: session }, payload: {} });
+  assert.equal(out.statusCode, 200);
   assert.match(String(out.headers["set-cookie"]), /^cs=; HttpOnly; Secure; SameSite=Lax; Path=\/; Max-Age=0/);
-  assert.equal((await c.app.inject({ method: "GET", url: "/shop/account/reset/whatever-token-1234567890abc" })).statusCode, 410);
-  assert.equal((await c.app.inject({ method: "POST", url: "/shop/account/bogus/whatever-token-1234567890abc", ...form({ password: "x" }) })).statusCode, 404);
-  assert.equal((await c.app.inject({ method: "POST", url: "/shop/account/activate/whatever-token-1234567890abc", ...form({ password: "x" }) })).statusCode, 410);
 });

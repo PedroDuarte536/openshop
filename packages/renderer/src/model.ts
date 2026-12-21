@@ -10,6 +10,10 @@ export const WIDGET_TYPES = [
   "productOffers",
   // catalogue: filters, sorting and paging on category and search pages; product details, bundles and variants
   "searchFilters", "resultsBar", "productSpecs", "bundleContents", "productBundles", "productVariants",
+  // for the header and the footer
+  "shopName", "cartLink",
+  // something an addon draws: which one, and what was typed in its settings
+  "addonBlock",
 ] as const;
 export type WidgetType = (typeof WIDGET_TYPES)[number];
 export type NodeType = "section" | "column" | WidgetType;
@@ -46,7 +50,9 @@ export interface Node {
 
 export interface Theme {
   primary: string; text: string; bg: string; surface: string; accent: string;
-  font: FontKey; radius: number; currency: string;
+  font: FontKey; radius: number;
+  /** The shop's currency symbol. It comes from the shop's settings and is never stored with a design. */
+  currency: string;
 }
 
 export interface PageDoc { title: string; theme?: Partial<Theme>; nodes: Node[] }
@@ -90,7 +96,7 @@ export interface SearchState {
   personal: string | null;
 }
 /** Data for the shop-bound widgets. In the editor (or with `sample`) anything missing is filled with sample data. */
-export interface RenderContext { product?: ProductCtx; category?: CategoryRef; query?: string; categories?: CategoryRef[]; results?: ProductCard[]; search?: SearchState }
+export interface RenderContext { shopName?: string; product?: ProductCtx; category?: CategoryRef; query?: string; categories?: CategoryRef[]; results?: ProductCard[]; search?: SearchState }
 export interface RenderOptions {
   /** Adds data-node / data-edit attributes and drop placeholders for the visual editor. */
   editor?: boolean;
@@ -99,16 +105,15 @@ export interface RenderOptions {
   context?: RenderContext;
   /** Supplies products for a productGrid node. Without it, sample products are shown. */
   products?: (node: Node) => ProductCard[];
-  /**
-   * Published shop pages only: adds the storefront script, which loads prices and offers from the API.
-   * Discount data itself never goes into the HTML. Off by default (editor canvases and thumbnails).
-   */
-  shopScript?: boolean;
-  /** Filtered, sorted or paged result pages: not indexed by search engines, with a canonical link to the plain page. */
-  meta?: { noindex?: boolean; canonical?: string | null };
+  /** Editor: the shop's header and footer, shown around the page without editing tools. */
+  around?: { top: Node[]; bottom: Node[] };
+  /** What a block of an addon is called, for the editor. Unknown ones get a note that their addon isn't on. */
+  blockTitle?: (block: string) => string | undefined;
+  /** The shop's own pages: leaves marks (see MARK) where addons' blocks and slots go, for whoever puts them there. */
+  marks?: boolean;
 }
-/** Where the storefront script is served from. */
-export const SHOP_SCRIPT = "/assets/shop.js";
+/** Where something that isn't made here belongs: a block by the id of its node, or a slot by its name. */
+export const MARK = /<!--os:(block|slot):([A-Za-z0-9_.-]+)-->/;
 
 export const DEFAULT_THEME: Theme = {
   primary: "#2B4BFF", text: "#121826", bg: "#FFFFFF", surface: "#F1F3FF", accent: "#FFD23F",
@@ -233,8 +238,20 @@ function normProps(type: NodeType, raw: unknown): Record<string, unknown> {
     case "productSpecs": return { heading: str(p.heading, 80, "Details") };
     case "bundleContents": return { heading: str(p.heading, 80, "What's in the set"), images: bool(p.images, true) };
     case "productBundles": return { heading: str(p.heading, 80, "As seen in these bundles"), limit: Math.round(num(p.limit, 1, 12) ?? 4), cols: Math.round(num(p.cols, 2, 5) ?? 4) };
+    case "addonBlock": return { block: typeof p.block === "string" && BLOCK_ID.test(p.block) ? p.block : "", settings: plain(p.settings) };
+    case "shopName": return { src: safeImage(p.src), height: Math.round(num(p.height, 16, 160) ?? 40) };
+    case "cartLink": return { label: str(p.label, 40, "Cart"), icon: bool(p.icon, true) };
     case "productVariants": return { swatches: bool(p.swatches, true), showSoldOut: bool(p.showSoldOut, true), disabledStyle: pick(p.disabledStyle, ["faded", "struck"] as const, "faded") };
   }
+}
+
+/** A block of an addon: "acme.gift/countdown". */
+export const BLOCK_ID = /^[a-z][a-z0-9]{1,29}\.[a-z][a-z0-9]{1,39}\/[a-z][a-z0-9-]{0,39}$/;
+/** Values as they are in JSON, and not too many. Whether they fit the block is checked when the page is saved. */
+function plain(v: unknown): Record<string, unknown> {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  const text = JSON.stringify(v);
+  return text.length <= 20_000 ? JSON.parse(text) : {};
 }
 
 const NODE_TYPES: string[] = ["section", "column", ...WIDGET_TYPES];

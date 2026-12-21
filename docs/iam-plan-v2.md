@@ -870,7 +870,7 @@ Logged on purpose and **not** addressed in this project, per the owner's review.
 | FW14 | Membership end dates for groups (temporary access, e.g. freelancers) | v1 1.5 | Same pattern as profile members. |
 | FW15 | Sandbox the page-builder canvas (`sandbox="allow-scripts"`, `postMessage` protocol) | P6 | The CSP already blocks injected scripts there; sandboxing would also contain a bug in the canvas script itself. **Out of scope** (owner decision after the security review). |
 | FW16 | Retention or anonymisation of the history log (`audit_log`) | open topics review | The history log is never deleted, unlike the activity log, and contains personal data (customer names and emails in customer changes, staff names and emails). It needs a retention period, or anonymisation of people who are deleted or removed, to match the privacy rules the shop follows. |
-| FW17 | Run the DataStore contract and the IAM tests against a real MongoDB | open topics review | The Mongo adapter (including the new `deleteWhere` and the cursor and `$in` queries of the activity and history logs) has only run against the in-memory stand-in for the driver. Run `MONGO_URL=… npm test` before using MongoDB in production. |
+| FW17 | Run the tests against a real MongoDB | open topics review | Since the database addons, the adapter runs with MongoDB's own driver against a stand-in that speaks its protocol (`packages/db/test/pretend-mongo.ts`): all checks of `packages/db` and all API tests. A real MongoDB is still to do. Run `MONGO_URL=… npm test -w packages/db` and `TEST_DB=mongo MONGO_URL=… npm test -w apps/api` before using it in production. |
 
 **Decided out of scope** (owner review of the open topics after the security review; not planned):
 

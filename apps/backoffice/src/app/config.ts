@@ -13,6 +13,12 @@ export const UI = {
   confirmMs: 3500,
   /** How often a running import is checked. */
   importPollMs: 1000,
+  /** How often a move to another database is checked. */
+  databasePollMs: 1000,
+  /** An addon's own page that hasn't answered by then says so. How often an addon's page looks for new events and log lines, and how soon after "Try again now". */
+  addonPageSlowMs: 8000, addonPageReuseMs: 6 * 3600_000, addonRefreshMs: 5000, addonRetryMs: 1200,
+  /** Records one press of an addon's button can be for (same as on the server). */
+  addonMaxSelected: 200,
   /** A downloaded file's temporary link is released after this long. */
   downloadUrlMs: 1000,
   /** Stock at or below this shows "N left" (same as the server's "low stock" filter). */

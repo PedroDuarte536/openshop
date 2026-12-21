@@ -1,8 +1,9 @@
 import { Component, computed, input } from '@angular/core';
+import { currency, money } from '../money';
 
 // Small dependency-free charts: SVG for the time series, HTML/CSS for bars (responsive and accessible).
 
-const eur = (n: number) => `€${n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+const eur = (n: number) => `${currency()}${n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export const shortDay = (d: string) => `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]}`;
 
@@ -37,7 +38,7 @@ export class Columns {
     const bars = this.bars(), line = this.line(), labels = this.labels(), n = Math.max(bars.length, 1);
     const fmt = (v: number) => (this.money() ? eur(v) : String(Math.round(v)));
     const max = Math.max(1, ...bars, ...line);
-    // Round tick steps (1, 2 or 5 × 10^n), at most 5 steps: the axis always reads 0, 2, 4, 6 or €0, €500, €1,000...
+    // Round tick steps (1, 2 or 5 × 10^n), at most 5 steps: the axis always reads 0, 2, 4, 6 or 0, 500, 1,000...
     const step = (() => { const raw = max / 5, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p; return Math.max(this.money() ? 0.01 : 1, (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p); })();
     const nice = Math.ceil(max / step) * step;
     const plotH = this.H - this.T - this.B, plotW = this.W - this.L - this.R, slot = plotW / n;
@@ -69,7 +70,7 @@ export class HBars {
   rows = input.required<{ label: string; value: number; note?: string }[]>(); money = input(true); color = input('var(--cobalt)');
   max = computed(() => Math.max(1, ...this.rows().map((r) => r.value)));
   pct = (v: number) => Math.max(0.5, (v / this.max()) * 100);
-  fmt = (v: number) => (this.money() ? `€${v.toFixed(2)}` : String(v));
+  fmt = (v: number) => (this.money() ? money(v) : String(v));
 }
 
 export interface Segment { key: string; value: number }

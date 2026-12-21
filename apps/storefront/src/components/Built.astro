@@ -1,0 +1,11 @@
+---
+// Shows something designed in the page builder. (Its styles are in the head: see Layout.)
+import { renderParts } from "@openshop/renderer";
+import type { Design } from "../lib/data.ts";
+import { contextOf } from "../lib/context.ts";
+import Marked from "./Marked.astro";
+interface Props { design: Design }
+const { design } = Astro.props, { page } = Astro.locals;
+const { body } = renderParts({ title: "", theme: page.theme ?? page.shop.theme, nodes: design.nodes }, { products: (n) => design.lists[n.id] ?? [], context: contextOf(page), marks: true });
+---
+<Marked html={body} nodes={design.nodes} />

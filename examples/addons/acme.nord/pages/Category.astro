@@ -1,0 +1,10 @@
+---
+// Category pages: a large title with how much there is, then OpenShop's filters and products.
+import { Widget } from "openshop:shop";
+const { page } = Astro.props;
+---
+<header class="nord-title"><h1>{page.category.name}</h1><p>{page.search.total} {page.search.total === 1 ? "piece" : "pieces"}</p></header>
+<div class="nord-list">
+  <aside><Widget type="searchFilters" heading="Narrow it down" /></aside>
+  <div><Widget type="resultsBar" showCount={false} /><Widget type="productGrid" source="results" limit={24} cols={3} paginate={true} /></div>
+</div>

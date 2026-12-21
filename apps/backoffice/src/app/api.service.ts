@@ -1,11 +1,12 @@
 import { Injectable, Injector, computed, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Router, type ActivatedRouteSnapshot } from '@angular/router';
-import { Observable, finalize, of, shareReplay, tap } from 'rxjs';
+import { Observable, catchError, finalize, map, of, shareReplay, tap } from 'rxjs';
 import { FEATURES, satisfies, type GroupTemplate, type PasswordPolicy, type PermissionDef, type Requirement } from '@openshop/iam';
 import type { Node, Theme } from '@openshop/renderer';
 import type { Discount, DiscountData, DiscountState, PricingResult } from '@openshop/pricing';
 import { UI } from './config';
+import { currency } from './money';
 
 export type AttrValue = string | number | boolean | string[];
 export interface BundleSpec { components: { productId: string; qty: number }[]; priceMode: 'sum' | 'manual'; offerScope: 'targeted' | 'all'; showOnComponents: boolean }
@@ -16,6 +17,8 @@ export interface ProductExtras {
 export interface Product {
   id: string; name: string; price: number; active: boolean; stock: number; categoryId?: string | null; description?: string; images?: string[];
   sku?: string | null; type?: 'simple' | 'bundle'; attributes?: Record<string, AttrValue>; bundle?: BundleSpec | null;
+  /** What addons keep on the product: addon id -> key -> value. */
+  addonValues?: Record<string, Record<string, unknown>>;
   variantGroupId?: string | null; variantPosition?: number; deletedAt?: string | null; version?: number; updatedAt?: string; extras?: ProductExtras;
 }
 /** The short form used by pickers and lookups. */
@@ -99,10 +102,15 @@ export interface OrderLine {
   bundle?: { components: { productId: string; sku?: string; name: string; qty: number; allocatedCents: number }[] };
 }
 export interface Order {
-  id: string; total: number; status: string; createdAt: string; customer: { name: string; email: string; address: string }; lines: OrderLine[];
-  subtotal?: number; discountTotal?: number; discounts?: { discountId: string; label: string; source: string; code?: string; amount: number }[];
+  id: string; total: number; status: string; createdAt: string; customer: { name: string; email: string; address: string; phone?: string }; lines: OrderLine[];
+  /** What addons added to the total, and what was answered in their checkout steps. */
+  charges?: { addonId: string; kind: string; label: string; amount: number; listAmount?: number; discounts?: { discountId: string; label: string; code?: string; amount: number }[] }[]; chargesTotal?: number; chargesDiscount?: number;
+  answers?: { addonId: string; step: string; title: string; items: { label: string; value: string }[] }[]; withoutAddons?: string[];
+  subtotal?: number; discountTotal?: number; discounts?: { discountId: string; label: string; source: string; code?: string; amount: number; on?: 'costs' }[];
+  /** What addons keep on the order. */
+  addons?: { addon: string; name: string; items: { title: string; value: string }[] }[]; addonValues?: Record<string, Record<string, unknown>>;
 }
-export interface Customer { id: string; email: string; name: string; address: string; activated: boolean; activatedAt?: string | null; createdAt?: string; profiles?: { id: string; name: string }[] }
+export interface Customer { id: string; email: string; name: string; address: string; addonValues?: Record<string, Record<string, unknown>>; activated: boolean; activatedAt?: string | null; createdAt?: string; profiles?: { id: string; name: string }[] }
 export interface CustomerDetail extends Customer {
   pendingLink: { purpose: 'activate' | 'reset'; expiresAt: string } | null;
   profiles: { id: string; name: string; publicLabel: string; status: string; validUntil: string | null }[];
@@ -116,12 +124,16 @@ export interface AccountLink { path: string; url: string | null; expiresAt: stri
 export interface Profile {
   id: string; name: string; publicLabel: string; description: string; status: 'active' | 'paused'; version: number;
   memberCount: number; activeMembers: number; rules: { id: string; name: string; label: string; state: DiscountState; effect: string }[]; affectedMembers?: number;
+  /** Offers for everyone but these members. */
+  excludedFrom?: { id: string; name: string }[];
 }
 export interface ProfileMember { customerId: string; email: string; name: string; activated: boolean; validUntil: string | null; addedAt: string }
-export interface Totals { orders: number; ordersWithDiscount: number; revenue: number; grossRevenue: number; discountCost: number; avgDiscount: number; avgOrderValue: number; discountShare: number }
+export interface Totals { orders: number; ordersWithDiscount: number; revenue: number; grossRevenue: number; discountCost: number; avgDiscount: number; avgOrderValue: number; discountShare: number;
+  /** Delivery and whatever else was charged on top of the products (not in the revenue), and what offers took off that. */
+  charges: number; chargesDiscount: number }
 export interface ChoiceStats { shown: number; ordered: number; notOrdered: number; tookBest: number; choseCodePayingMore: number; choseAutomaticPayingMore: number; lessFavourable: number; lessFavourableRate: number; codeChosen: number; extraPaid: number; avgExtraWhenLessFavourable: number }
-export interface Summary extends Totals { from: string; to: string; timezone: string; previous: Totals; choices: ChoiceStats; savedForLater: { orders: number; extraPaid: number } }
-export interface DayRow { day: string; orders: number; ordersWithDiscount: number; revenue: number; discountCost: number }
+export interface Summary extends Totals { from: string; to: string; timezone: string; previous: Totals; chargesByKind: { kind: string; title: string; orders: number; amount: number; given: number }[]; choices: ChoiceStats; savedForLater: { orders: number; extraPaid: number } }
+export interface DayRow { day: string; orders: number; ordersWithDiscount: number; revenue: number; discountCost: number; charges: number; chargesDiscount: number }
 export interface OfferRow { discountId: string; name: string; label: string; campaign: string | null; trigger: string; orders: number; discountCost: number; revenue: number; avgOrderValue: number }
 export interface CampaignRow { campaign: string; orders: number; discountCost: number; revenue: number; avgOrderValue: number }
 export interface ChoiceRow extends ChoiceStats { discountId: string; name: string; label: string; campaign: string | null; code: string }
@@ -129,26 +141,50 @@ export interface ChoiceDay extends ChoiceStats { day: string }
 export interface SavedRow { discountId: string; name: string; orders: number; extraPaid: number }
 /** A shop search that found nothing: how often, on how many days, and what the same words find today. */
 export interface SearchMissRow { q: string; count: number; days: number; lastAt: string; findsNow: number }
-export type DiscountView = Discount & { state: DiscountState; codeCount?: number; createdAt?: string; updatedAt?: string; version: number };
+/** A cost addons add to orders, with its tag, who adds it now, and the offers on exactly it. */
+export interface CostUse { orders: number; amount: number; given: number }
+export interface CostOffer { id: string; name: string; state: DiscountState; resting: boolean }
+export interface Cost { tag: string; title: string; addedBy: { id: string; name: string }[]; lastAddedBy: string | null; joinedTo: string | null; offers: CostOffer[]; last30: CostUse; options: { tag: string; title: string; now: boolean; offers: CostOffer[]; last30: CostUse }[] }
+/** "Only one of these". `combinations`: how many a cart could have at worst, and how many are compared. */
+export interface OfferGroup { id: string; name: string; version: number; offers: { id: string; name: string; state: DiscountState }[] }
+export interface OfferGroups { items: OfferGroup[]; combinations: { worst: number; most: number }; id?: string }
+/** `resting`: for a cost that nothing adds right now. */
+export type DiscountView = Discount & { state: DiscountState; resting?: boolean; codeCount?: number; createdAt?: string; updatedAt?: string; version: number };
 /** What the API accepts: the offer definition without the derived instants. */
 export type DiscountInput = Omit<DiscountData, 'startsAt' | 'endsAt' | 'schedule'> & { schedule: { start: string | null; end: string | null } };
 export interface Page<T> { items: T[]; total: number }
 export interface VoucherCode { id: string; discountId: string; kind: 'shared' | 'single'; usedCount: number; createdAt: string }
 export interface Redemption { orderId: string; at: string; code: string | null; amount: number; state: 'used' | 'released'; customerEmail: string | null; orderTotal: number | null }
 export interface Display { showOriginalPrice: boolean; showBadge: boolean; showAlternatives: boolean }
-export interface Settings { timezone: string; timezoneConfirmed: boolean; display: Display; serverTimezone: string; offset: string; nowLocal: string }
+export interface CheckoutSettings { countries: string[]; unavailable: Record<string, 'stop' | 'skip'> }
+export interface SettingsChoices { currencies: { code: string; name: string }[]; countries: { code: string; name: string }[]; checkoutAddons: { id: string; name: string; steps: { id: string; title: string; replaces: string | null }[]; charges: { kind: string; title: string }[] }[] }
+export interface Settings { name: string; currency: string; currencySymbol: string; checkout: CheckoutSettings; timezone: string; timezoneConfirmed: boolean; display: Display; serverTimezone: string; offset: string; nowLocal: string }
 export interface ZoneChange { id: string; name: string; startsAt: string; endsAt: string | null; newStartsAt: string; newEndsAt: string | null }
-export interface SimulateInput { items: { productId: string; qty: number }[]; email?: string | null; customerId?: string | null; codes?: string[]; at?: string | null; selection?: { scenario?: string | null; declined?: string[] } }
-export interface SimulateResult { at: string; atLocal: string; timezone: string; result: PricingResult }
+export interface SimulateInput { items: { productId: string; qty: number }[]; email?: string | null; customerId?: string | null; codes?: string[]; costs?: { tag: string; cents: number }[]; at?: string | null; selection?: { scenario?: string | null; declined?: string[] } }
+export interface SimulateResult { at: string; atLocal: string; timezone: string; result: PricingResult; groups: Record<string, string> }
 export interface AuditEntry { id: string; at: string; userId: string; userName?: string | null; action: string; entity: string; entityId: string }
-export type SystemKey = 'product' | 'category' | 'search';
-export interface PageSummary { id: string; slug: string; title: string; theme?: Theme; nodes?: Node[]; system?: SystemKey | null }
-export interface PageInput { slug: string; title: string; theme?: Partial<Theme>; nodes: Node[] }
+export type SystemKey = 'header' | 'footer' | 'product' | 'category' | 'search';
+/** The look every page shares, and what the shop is called. */
+export interface Look { name: string; currency: string; theme: Theme }
+/** Whether visitors have the newest pages. */
+export interface SiteStatus { state: 'published' | 'publishing' | 'failed' | 'off'; done: number; total: number; publishedAt: string | null; pages: number; error: { message: string; log: string | null; at: string } | null; problems: { address: string; message: string }[] }
+/** A theme that is installed: what it draws, and the look that goes with it. */
+export interface ThemeInfo { id: string; name: string; description: string | null; version: string; developer: string; inUse: boolean; look: Theme | null; draws: { layout: boolean; pages: string[] }; blocks: string[]; hasSettings: boolean }
+export interface Themes { current: string | null; items: ThemeInfo[]; before: { id: string | null; name: string | null; at: string } | null; look: Theme }
+/** The name of the theme in use, if it draws one of the essential pages without the page builder's design. */
+export function drawnByTheme(t: Themes | null, system: string | null | undefined): string | null {
+  const x = t?.items.find((i) => i.inUse);
+  return x && system && (system === 'header' || system === 'footer' ? x.draws.layout : x.draws.pages.includes(system)) ? x.name : null;
+}
+/** Something an addon or a theme brings that can be put on pages. */
+export interface BlockInfo { id: string; addon: string; title: string; description: string | null; fields: AddonField[] }
+export interface PageSummary { id: string; slug: string; title: string; theme?: Theme | null; layout?: 'shop' | 'bare'; nodes?: Node[]; system?: SystemKey | null }
+export interface PageInput { slug: string; title: string; theme?: Partial<Theme> | null; layout?: 'shop' | 'bare'; nodes: Node[] }
 export type ProductInput = Partial<Omit<Product, 'id' | 'extras' | 'deletedAt' | 'variantGroupId' | 'variantPosition' | 'updatedAt'>>;
 
 // ---- staff accounts (IAM) ----
 export interface Me {
-  id: string; email: string; name: string; sudo: boolean; permissions: string[]; mustChangePassword: boolean;
+  id: string; email: string; name: string; sudo: boolean; permissions: string[]; mustChangePassword: boolean; currencySymbol?: string; shopUrl?: string | null;
   owner: { name: string }; passwordPolicy: PasswordPolicy; passwordRules: string[]; activityRetentionDays: number;
 }
 export type StaffStatus = 'invited' | 'active' | 'suspended' | 'removed';
@@ -183,6 +219,61 @@ export interface SecuritySettingsView {
   version: number; updatedAt: string | null; bounds: { minLength: { min: number; max: number }; retention: number[] };
 }
 export interface LinkInfo { purpose: 'invite' | 'reset'; email: string; name: string; shopName: string; expiresAt: string; passwordPolicy: PasswordPolicy; rules: string[] }
+export interface AddonCapability { id: string; label: string; risk: string | null }
+export interface AddonRisk { id: string; label: string; risk: string }
+export interface AddonManifest { id: string; type: 'extension' | 'theme' | 'database'; name: string; description?: string; version: string; developer: { name: string; url?: string; email?: string }; homepage?: string; license?: string; openshop: string; events?: string[]; storefront?: { blocks?: { id: string; title: string }[]; slots?: { slot: string; block: string }[] }; checkout?: { steps?: { id: string; title: string; component?: string }[] } }
+export interface AddonDependency { name: string; version: string }
+export type AddonStatus = 'on' | 'off' | 'waiting' | 'halted' | 'changed' | 'missing' | 'incompatible' | 'installed';
+export interface AddonView {
+  id: string; manifest: AddonManifest; status: AddonStatus; edited: boolean; enabled: boolean; source: 'zip' | 'folder'; fingerprint: string; files: number; bytes: number;
+  /** Required settings without a value. */
+  missing: string[]; hasSettings: boolean; failedEvents: number; halted?: { at: string; reason: string } | null;
+  capabilities: AddonCapability[]; acceptedRisks: (AddonRisk & { version: string; at: string })[]; dependencies: AddonDependency[]; installedAt: string; updatedAt: string;
+  /** Only for a single addon. */
+  storage?: { collections: { name: string; count: number }[]; fields: { record: 'order' | 'product' | 'customer'; title: string }[] };
+  /** Offers on what only this addon adds: without it they rest. */
+  offers?: { id: string; name: string; active: boolean }[];
+  slotsOff?: string[];
+  /** What it puts into the screens of the backoffice, to turn off one by one. */
+  places?: { key: string; title: string; where: string }[];
+}
+export type RecordKind = 'order' | 'product' | 'customer';
+/** A page of an addon this person may open: a screen with a menu entry, a panel on a record's page, or a card on the start page. */
+export interface AddonPageRef { addon: string; name: string; kind: 'screen' | 'panel' | 'card'; id: string; title: string; on: RecordKind | null; version: string; url: string; at?: number }
+/** A button for selected records. `opens`: one of the addon's screens. */
+export interface AddonButtonRef { addon: string; name: string; id: string; title: string; on: RecordKind; action: boolean; opens: string | null }
+export interface AddonListRef { addon: string; name: string; on: RecordKind; columns: AddonField[]; filters: AddonField[] }
+export interface AddonProductFields { addon: string; name: string; fields: (AddonField & { editable: boolean })[] }
+/** Something the addon said that doesn't stop what you did. */
+export interface Noticed { notice: string | null }
+export interface AddonField {
+  key: string; title: string; help: string | null; required: boolean;
+  type: 'text' | 'multiline' | 'email' | 'url' | 'secret' | 'number' | 'integer' | 'boolean' | 'choice' | 'choices' | 'table';
+  options?: { value: string; label: string }[]; min?: number; max?: number; minLength?: number; maxLength?: number; columns?: AddonField[]; minItems?: number; maxItems?: number;
+}
+export interface AddonSettings { id: string; name: string; fields: AddonField[]; values: Record<string, unknown>; version: number; secrets: Record<string, { set: boolean; usable: boolean; at: string | null }> }
+/** A database the shop can use. One is in use at a time. */
+export interface DatabaseDriver { id: string; name: string; description: string; version: string; developer: string; included: boolean; fields: (AddonField & { default?: unknown })[]; values: Record<string, unknown> }
+export interface DatabaseMove {
+  /** closing: the last part, in which changes wait. */
+  state: 'copying' | 'closing' | 'done' | 'failed' | 'cancelled'; from: { name: string; about: string }; to: { driver: string; name: string; about: string };
+  progress: { pass: number; collection: string | null; documents: number; total: number; different: number | null }; startedAt: string; endedAt: string | null; error: string | null;
+}
+export interface DatabaseState { current: { driver: string; name: string; about: string; since: string | null; fromEnvironment: boolean }; drivers: DatabaseDriver[]; move: DatabaseMove | null; servers: number }
+export interface DatabaseTarget { driver: string; values: Record<string, unknown>; secrets: Record<string, string> }
+export interface DatabaseCheck { name: string; about: string; found: { kind: 'empty' | 'unfinished' | 'shop'; name?: string; products?: number; orders?: number; customers?: number; movedAt?: string } }
+export interface AddonLogLine { id: string; at: string; level: 'info' | 'warn' | 'error'; source: 'addon' | 'openshop'; message: string }
+export interface AddonEvent { id: string; type: string; at: string; state: 'pending' | 'done' | 'failed'; attempts: number; nextAt: string; error: string | null; data: Record<string, unknown> }
+export interface AddonEvents { counts: { pending: number; done: number; failed: number }; items: AddonEvent[] }
+export interface AddonFolder { folder: string; name: string | null; version: string | null; problem: string | null }
+export interface AddonKept { id: string; name: string; version: string | null; removedAt: string | null }
+export interface AddonList { items: AddonView[]; folders: AddonFolder[]; kept: AddonKept[]; apiVersion: string; developerMode: boolean; maxZipMb: number; folder: string }
+export interface AddonReview {
+  manifest: AddonManifest; fingerprint: string; files: number; bytes: number; action: 'install' | 'upgrade' | 'downgrade' | 'replace' | 'unchanged'; installedVersion: string | null;
+  capabilities: (AddonCapability & { isNew: boolean })[]; risks: AddonRisk[]; dependencies: AddonDependency[]; notes: string[];
+}
+/** An addon package: a zip (base64), or the name of a folder in the server's addons folder. */
+export type AddonSource = { zip: string } | { folder: string };
 export interface FullAuditEntry extends AuditEntry { before?: unknown; after?: unknown }
 /** Where the guard sent the user, for the No access page. */
 export interface Denied { feature: string | null; perm: Requirement; url: string }
@@ -206,14 +297,14 @@ export class ApiService {
   /** Signs out: tells the server (for the activity log) and forgets the session. */
   logout(tellServer = true) {
     if (tellServer && this.token()) this.http.post('/api/auth/logout', {}).subscribe({ error: () => undefined });
-    this.setToken(null); this.me.set(null); this.loading = null;
+    this.setToken(null); this.me.set(null); this.loading = null; this.addonPages.set([]); this.addonButtons.set([]); this.addonLists.set([]); this.addonPagesLoaded.set(false);
   }
   can(req: Requirement) { return satisfies(this.principal(), req); }
   /** The current user, loaded once per session (and again by refreshMe). */
   ensureMe(): Observable<Me> {
     const m = this.me();
     if (m) return of(m);
-    this.loading ??= this.http.get<Me>('/api/me').pipe(tap((x) => this.me.set(x)), finalize(() => { this.loading = null; }), shareReplay(1));
+    this.loading ??= this.http.get<Me>('/api/me').pipe(tap((x) => { currency.set(x.currencySymbol ?? '€'); this.me.set(x); }), finalize(() => { this.loading = null; }), shareReplay(1));
     return this.loading;
   }
   /** Reloads permissions; if the current screen is no longer allowed, its guard runs again and shows No access. */
@@ -325,6 +416,7 @@ export class ApiService {
   createCategory = (c: { name: string; slug: string }) => this.http.post<Category>('/api/categories', c);
   deleteCategory = (id: string) => this.http.delete<void>(`/api/categories/${id}`);
   orders = () => this.http.get<Order[]>('/api/orders');
+  order = (id: string) => this.http.get<Order>(`/api/orders/${encodeURIComponent(id)}`);
   setOrderStatus = (id: string, status: string) => this.http.patch<Order>(`/api/orders/${id}`, { status });
   pages = () => this.http.get<PageSummary[]>('/api/pages');
   page = (id: string) => this.http.get<PageSummary>(`/api/pages/${id}`);
@@ -332,6 +424,15 @@ export class ApiService {
   patchPage = (id: string, p: { slug?: string; title?: string }) => this.http.patch<PageSummary>(`/api/pages/${id}`, p);
   deletePage = (id: string) => this.http.delete<void>(`/api/pages/${id}`);
   savePage = (id: string, p: PageInput) => this.http.put<PageSummary>(`/api/pages/${id}`, p);
+  look = () => this.http.get<Look>('/api/look');
+  saveLook = (theme: Partial<Theme>) => this.http.put<Look>('/api/look', { theme });
+  themes = () => this.http.get<Themes>('/api/themes');
+  previewTheme = (id: string | null, look: boolean) => this.http.post<{ path: string; url: string | null }>('/api/themes/preview', { id, look });
+  useTheme = (body: { id?: string | null; look?: boolean; back?: boolean }) => this.http.put<Themes>('/api/themes/current', body);
+  blocks = () => this.http.get<BlockInfo[]>('/api/blocks');
+  setAddonSlots = (id: string, off: string[]) => this.http.put<AddonView>(this.addonUrl(id, '/slots'), { off });
+  site = () => this.http.get<SiteStatus>('/api/site');
+  publishSite = () => this.http.post<SiteStatus>('/api/site/publish', {});
   customers = () => this.http.get<Customer[]>('/api/customers');
   customer = (id: string) => this.http.get<CustomerDetail>(`/api/customers/${id}`);
   createCustomer = (c: { email: string; name: string; address?: string }) => this.http.post<Customer>('/api/customers', c);
@@ -368,6 +469,11 @@ export class ApiService {
   updateDiscount = (id: string, d: Partial<DiscountInput> & { version: number }) => this.http.patch<DiscountView>(`/api/discounts/${id}`, d);
   discountAction = (id: string, action: 'pause' | 'resume' | 'archive' | 'duplicate') => this.http.post<DiscountView>(`/api/discounts/${id}/${action}`, {});
   deleteDiscount = (id: string) => this.http.delete<void>(`/api/discounts/${id}`);
+  costs = () => this.http.get<Cost[]>('/api/costs');
+  joinCost = (tag: string, joinedTo: string | null) => this.http.put<Cost[]>(`/api/costs/${tag}`, { joinedTo });
+  offerGroups = () => this.http.get<OfferGroups>('/api/offer-groups');
+  saveOfferGroup = (g: { id?: string; name: string; discountIds: string[]; version?: number }) => (g.id ? this.http.put<OfferGroups>(`/api/offer-groups/${g.id}`, { name: g.name, discountIds: g.discountIds, version: g.version }) : this.http.post<OfferGroups>('/api/offer-groups', { name: g.name, discountIds: g.discountIds }));
+  deleteOfferGroup = (id: string) => this.http.delete<OfferGroups>(`/api/offer-groups/${id}`);
   codes = (id: string, skip = 0, limit = 50) => this.http.get<Page<VoucherCode>>(`/api/discounts/${id}/codes`, { params: { skip, limit } });
   addCode = (id: string, code: string) => this.http.post<{ created: number; items: string[] }>(`/api/discounts/${id}/codes`, { code });
   generateCodes = (id: string, generate: number, prefix: string) => this.http.post<{ created: number; items: string[] }>(`/api/discounts/${id}/codes`, prefix ? { generate, prefix } : { generate });
@@ -389,10 +495,44 @@ export class ApiService {
     }));
   }
 
+  // addons (owner only)
+  addons = () => this.http.get<AddonList>('/api/addons');
+  reviewAddon = (source: AddonSource) => this.http.post<AddonReview>('/api/addons/review', source);
+  installAddon = (source: AddonSource, accept: string[], fingerprint: string) => this.http.post<AddonView & Noticed>('/api/addons', { ...source, accept, fingerprint });
+  addon = (id: string) => this.http.get<AddonView>(this.addonUrl(id));
+  switchAddon = (id: string, on: boolean) => this.http.post<{ addon: AddonView } & Noticed>(this.addonUrl(id, on ? '/enable' : '/disable'), {});
+  removeAddon = (id: string, eraseData: boolean) => this.http.delete<Noticed>(this.addonUrl(id), { params: eraseData ? { eraseData: 'true' } : {} });
+  eraseAddonData = (id: string) => this.http.delete<void>(this.addonUrl(id, '/data'));
+  database = () => this.http.get<DatabaseState>('/api/database');
+  checkDatabase = (t: DatabaseTarget) => this.http.post<DatabaseCheck>('/api/database/check', t);
+  moveDatabase = (t: DatabaseTarget & { replace?: boolean }) => this.http.post<DatabaseState>('/api/database/move', t);
+  cancelDatabaseMove = () => this.http.post<DatabaseState>('/api/database/cancel', {});
+  addonSettings = (id: string) => this.http.get<AddonSettings>(this.addonUrl(id, '/settings'));
+  saveAddonSettings = (id: string, body: { values: Record<string, unknown>; secrets: Record<string, string | null>; version: number; skipCheck?: boolean }) => this.http.put<{ settings: AddonSettings; addon: AddonView } & Noticed>(this.addonUrl(id, '/settings'), body);
+  addonLog = (id: string) => this.http.get<{ items: AddonLogLine[] }>(this.addonUrl(id, '/log'));
+  addonEvents = (id: string) => this.http.get<AddonEvents>(this.addonUrl(id, '/events'));
+  retryAddonEvents = (id: string) => this.http.post<{ retried: number }>(this.addonUrl(id, '/events/retry'), {});
+  private addonUrl = (id: string, rest = '') => `/api/addons/${encodeURIComponent(id)}${rest}`;
+
+  /** Pages of addons for the signed-in person. They change when addons do, so they are loaded again with the permissions. */
+  addonPages = signal<AddonPageRef[]>([]); addonPagesLoaded = signal(false); addonButtons = signal<AddonButtonRef[]>([]); addonLists = signal<AddonListRef[]>([]);
+  loadAddonPages() { if (this.token()) this.fetchAddonPages().subscribe({ error: () => undefined }); }
+  private fetchAddonPages = () => this.http.get<{ views: AddonPageRef[]; buttons?: AddonButtonRef[]; lists?: AddonListRef[] }>('/api/addon-views').pipe(tap((r) => {
+    // Every answer has newly signed addresses. An open page keeps its own, or it would load again while someone uses it.
+    const now = Date.now(), kept = (v: AddonPageRef) => this.addonPages().find((o) => o.addon === v.addon && o.id === v.id && o.version === v.version && now - (o.at ?? 0) < UI.addonPageReuseMs);
+    this.addonPages.set(r.views.map((v) => kept(v) ?? { ...v, at: now })); this.addonButtons.set(r.buttons ?? []); this.addonLists.set(r.lists ?? []); this.addonPagesLoaded.set(true);
+  }));
+  pressAddonButton = (addon: string, button: string, ids: string[]) => this.http.post<{ message: string | null }>(`/api/addon-buttons/${encodeURIComponent(addon)}/${encodeURIComponent(button)}`, { ids });
+  /** Where to begin: the start page when there is something on it, otherwise the first screen this user may open. */
+  home = (): Observable<string> => (this.addonPagesLoaded() ? of(null) : this.fetchAddonPages().pipe(catchError(() => of(null)))).pipe(map(() => (this.addonPages().some((p) => p.kind === 'card') ? '/start' : this.landing())));
+  callAddon = (addon: string, view: string, action: string, input: unknown, recordId: string | null) => this.http.post<{ value: unknown }>(`/api/addon-views/${encodeURIComponent(addon)}/${encodeURIComponent(view)}/call`, { action, input, recordId });
+  productAddonFields = () => this.http.get<AddonProductFields[]>('/api/product-addon-fields');
+
   // settings
   settings = () => this.http.get<Settings>('/api/settings');
   timezoneImpact = (tz: string) => this.http.get<{ timezone: string; offset: string; changes: ZoneChange[] }>('/api/settings/timezone-impact', { params: { tz } });
-  updateSettings = (s: { timezone?: string; display?: Partial<Display> }) => this.http.patch<Settings>('/api/settings', s);
+  settingsChoices = () => this.http.get<SettingsChoices>('/api/settings/choices');
+  updateSettings = (s: { name?: string; currency?: string; timezone?: string; display?: Partial<Display>; checkout?: Partial<CheckoutSettings> }) => this.http.patch<Settings>('/api/settings', s).pipe(tap((r) => { if (r.currencySymbol) currency.set(r.currencySymbol); }));
 }
 
 const clean = (q: object) => Object.fromEntries(Object.entries(q).filter(([, v]) => v !== undefined && v !== null && v !== '')) as Record<string, string>;

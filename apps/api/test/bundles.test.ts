@@ -2,7 +2,8 @@
 // offers (B-2: only offers naming the bundle, unless allowed), order snapshots, cart and confirmation.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { make, form, cookieOf } from "./catalogue-helpers.ts";
+import { make } from "./catalogue-helpers.ts";
+import { visitor } from "./shop-helpers.ts";
 
 type C = Awaited<ReturnType<typeof make>>;
 const order = (c: C, items: [string, number][], email = "a@x.io") =>
@@ -66,7 +67,7 @@ test("checkout: component stock is taken, demand adds up across bundles and sing
   assert.equal((await c.api("GET", `/api/products/${plate.id}`)).json().stock, 2);
   const short = await order(c, [[set.id, 2], [mug.id, 2]]);
   assert.equal(short.statusCode, 409);
-  assert.match(short.json().error, /not enough Linen Mug for Breakfast set/);
+  assert.match(short.json().error, /isn't enough Linen Mug for Breakfast set/);
   assert.equal((await c.api("GET", `/api/products/${mug.id}`)).json().stock, 5, "nothing taken by a refused order");
   // 20 parallel orders for the 2 remaining plates: exactly 2 succeed.
   const results = await Promise.all(Array.from({ length: 20 }, (_, i) => order(c, [[set.id, 1]], `p${i}@x.io`)));
@@ -96,17 +97,14 @@ test("offers: shop-wide and category offers skip bundles unless allowed; offers 
 test("cart and confirmation show what's inside; deleted components keep selling when chosen; hidden ones only in the bundle", async () => {
   const c = await make();
   const { mug, plate, set } = await kit(c);
-  const add = await c.app.inject({ method: "POST", url: "/shop/cart/add", ...form({ productId: set.id, qty: "1" }) });
-  const cart = cookieOf(add, "cart");
-  const page = await c.app.inject({ url: "/shop/cart", headers: { cookie: cart } });
-  assert.match(page.body, /Breakfast set<div class="os-line-offers">Includes: 2 × Linen Mug, 1 × Dune Plate<\/div>/);
-  const checkout = await c.app.inject({ method: "POST", url: "/shop/checkout", ...form({ name: "Ann", email: "ann@x.io", address: "1 Road" }, cart) });
-  assert.equal(checkout.statusCode, 303, checkout.body);
-  const confirmation = await c.app.inject({ url: checkout.headers.location as string });
-  assert.match(confirmation.body, /Breakfast set<div class="os-line-offers">Includes: 2 × Linen Mug, 1 × Dune Plate<\/div>/);
+  const v = visitor(c.app), inside = [{ name: "Linen Mug", qty: 2 }, { name: "Dune Plate", qty: 1 }];
+  await v.add(set.id);
+  assert.deepEqual((await v.cart()).items.map((i: { name: string; includes: unknown }) => [i.name, i.includes]), [["Breakfast set", inside]]);
+  const id = await v.buy("ann@x.io");
+  assert.deepEqual((await v.ok("GET", `/api/shop/orders/${id}`)).lines.map((l: { name: string; includes: unknown }) => [l.name, l.includes]), [["Breakfast set", inside]]);
   // A hidden component is sold only inside the bundle.
   await c.api("PATCH", `/api/products/${plate.id}`, { active: false });
-  assert.equal((await c.app.inject({ method: "POST", url: "/shop/cart/add", ...form({ productId: plate.id, qty: "1" }) })).statusCode, 400);
+  assert.equal((await v.call("POST", "/api/shop/cart/items", { productId: plate.id })).statusCode, 409);
   assert.equal((await order(c, [[set.id, 1]], "b@x.io")).statusCode, 201);
   // Deleted, with "keep selling": the bundle still sells and takes it from stock.
   await c.api("DELETE", `/api/products/${plate.id}`, { bundles: { [set.id]: "keep" } });

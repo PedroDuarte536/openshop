@@ -1,0 +1,31 @@
+{
+  "$schema": "../../../packages/addons/openshop.addon.schema.json",
+  "manifestVersion": 1,
+  "id": "acme.nord",
+  "type": "theme",
+  "name": "Nord",
+  "description": "A calm shop with its menu at the side, large photos and plenty of room.",
+  "version": "1.0.0",
+  "developer": { "name": "Acme", "url": "https://acme.example" },
+  "license": "MIT",
+  "openshop": "^0.2.3",
+  "capabilities": { "storefront": ["blocks"] },
+  "settings": "settings.schema.json",
+  "theme": {
+    "layout": "Layout.astro",
+    "styles": ["styles/nord.css"],
+    "pages": { "product": "pages/Product.astro", "category": "pages/Category.astro", "message": "pages/Message.astro" },
+    "look": { "primary": "#1F4D3A", "text": "#20231F", "bg": "#FBF9F4", "surface": "#F0EBE0", "accent": "#E0A63B", "font": "editorial", "radius": 2 }
+  },
+  "storefront": {
+    "blocks": [
+      {
+        "id": "quote",
+        "title": "Large quote",
+        "description": "A sentence over the whole width, with who said it.",
+        "component": "shop/Quote.astro",
+        "settings": { "required": ["text"], "properties": { "text": { "type": "string", "title": "Quote", "format": "textarea", "maxLength": 300 }, "by": { "type": "string", "title": "Who said it", "maxLength": 80 } } }
+      }
+    ]
+  }
+}

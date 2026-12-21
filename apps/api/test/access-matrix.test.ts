@@ -6,11 +6,13 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SqliteDataStore } from "@openshop/db";
+import { memoryStore } from "./store.ts";
 import { FEATURES, PERMISSION_IDS, requirementIds, satisfies, TEMPLATES, effective, type Requirement } from "@openshop/iam";
 import { buildApp } from "../src/app.ts";
 import { ensureAdmin } from "../src/auth.ts";
+import { createDatabase } from "../src/database/database.ts";
 import { openDb } from "../src/types.ts";
+import { addonFiles, b64, zip } from "./addon-helpers.ts";
 
 interface Req { method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE"; url: string; status: number; body?: unknown; png?: boolean; accept?: string; adoptToken?: boolean; relogin?: boolean }
 interface Row { id: string; label: string; needs: Requirement; allowed: string[]; api: Req[] }
@@ -43,7 +45,7 @@ test("the matrix agrees with the permission model, the feature registry and the 
     assert.deepEqual(sc.allowed, ACTIVE.filter((p) => satisfies(principal(p), route!.perm)).map((p) => p.id), sc.path);
   }
   // Every admin route is exercised by at least one row.
-  const app = buildApp(new SqliteDataStore(":memory:"), { authSecret: "x" });
+  const app = buildApp(memoryStore(), { authSecret: "x" });
   await app.ready();
   const pattern = (u: string) => u.split("?")[0].replace(/\{[^}]+\}|:[A-Za-z]+/g, ":p");
   const covered = new Set(M.rows.flatMap((r) => r.api.map((a) => `${a.method} ${pattern(a.url)}`)));
@@ -54,11 +56,12 @@ test("the matrix agrees with the permission model, the feature registry and the 
 });
 
 test("access matrix: every row × every persona against the API", async (t) => {
-  const store = new SqliteDataStore(":memory:");
+  const addons = { dir: mkdtempSync(join(tmpdir(), "addons-")), secrets: { key: "a-test-key-that-is-long-enough", file: "unused" } };
+  const database = createDatabase({ ...addons, developerMode: false }, { env: { DB_PATH: join(addons.dir, "shop.db") } }), store = await database.open();
   const db = openDb(store);
   const owner = M.personas.find((p) => p.sudo)!;
   await ensureAdmin(db, owner.email, M.password);
-  const app = buildApp(store, { authSecret: "matrix-secret", uploadDir: mkdtempSync(join(tmpdir(), "up-")), activityCeiling: 100_000 }); // every refusal of the matrix must be logged
+  const app = buildApp(store, { authSecret: "matrix-secret", uploadDir: mkdtempSync(join(tmpdir(), "up-")), addons, database, activityCeiling: 100_000 }); // every refusal of the matrix must be logged
   const login = async (email: string, password = M.password) => app.inject({ method: "POST", url: "/api/auth/login", payload: { email, password }, remoteAddress: `10.0.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}` });
   const sudoToken = (await login(owner.email)).json().token as string;
   const as = (token: string) => ({ authorization: `Bearer ${token}` });
@@ -89,6 +92,8 @@ test("access matrix: every row × every persona against the API", async (t) => {
   const profile = (await sudo("POST", "/api/discount-profiles", { name: "Trade", publicLabel: "Trade price" })).id as string;
   await sudo("POST", `/api/discounts/${voucher}/codes`, { generate: 1, assignedCustomerId: customer }); // a personal code: its list names a customer
   const placeOrder = async () => (await app.inject({ method: "POST", url: "/api/shop/orders", payload: { items: [{ productId: product, qty: 1 }], customer: { name: "Buyer", email: "buyer@buyer.test", address: "1 Road" } } })).json().id as string;
+  const addonZip = b64(zip(addonFiles({ id: "acme.matrix" })));
+  const addon = (await sudo("POST", "/api/addons", { zip: addonZip })).id as string;
   let n = 0;
   const uniq = () => `${Date.now().toString(36)}${(n++).toString(36)}`;
   const fresh: Record<string, () => Promise<string>> = {
@@ -104,6 +109,7 @@ test("access matrix: every row × every persona against the API", async (t) => {
     profile: async () => (await sudo("POST", "/api/discount-profiles", { name: `Fresh ${uniq()}`, publicLabel: "Fresh" })).id,
     page: async () => (await sudo("POST", "/api/pages", { slug: `fresh-${uniq()}`, title: "Fresh", nodes: [] })).id,
     code: async () => (await sudo("POST", `/api/discounts/${voucher}/codes`, { code: `FRESH${uniq().toUpperCase()}`.slice(0, 20) })).items[0],
+    addon: async () => (await sudo("POST", "/api/addons", { zip: b64(zip(addonFiles({ id: `acme.a${uniq()}` }))) })).id,
     group: async () => (await sudo("POST", "/api/staff-groups", { name: `Fresh ${uniq()}`, permissions: [] })).id,
     member: async () => { const inv = await sudo("POST", "/api/staff", { email: `fresh-${uniq()}@staff.test`, name: "Fresh member" }); await join_(inv.link.path); return inv.member.id; },
   };
@@ -122,7 +128,7 @@ test("access matrix: every row × every persona against the API", async (t) => {
       else if (key === "password") val = M.password;
       else if (key === "auditEntry") val = (await db.audit.find({}, { sort: { at: -1 }, limit: 1 }))[0].id;
       else if (key.startsWith("fresh.")) { if (!cache.has(key)) cache.set(key, await fresh[key.slice(6)]()); val = cache.get(key)!; }
-      else val = ({ product, customer, discount, voucher, profile } as Record<string, string>)[key];
+      else val = ({ product, customer, discount, voucher, profile, addon, addonZip, none: "none" } as Record<string, string>)[key];
       assert.ok(val !== undefined, `unknown placeholder ${m}`);
       out = out.replace(m, encode ? encodeURIComponent(val) : val);
     }

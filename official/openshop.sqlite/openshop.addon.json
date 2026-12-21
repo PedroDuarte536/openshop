@@ -1,0 +1,16 @@
+{
+  "$schema": "../../packages/addons/openshop.addon.schema.json",
+  "manifestVersion": 1,
+  "id": "openshop.sqlite",
+  "type": "database",
+  "name": "SQLite",
+  "description": "Everything in one file on this server. Nothing to set up, and fast. For one server: others can't use the file.",
+  "version": "1.0.0",
+  "developer": {
+    "name": "OpenShop"
+  },
+  "license": "MIT",
+  "openshop": "^0.2.4",
+  "main": "index.js",
+  "settings": "settings.schema.json"
+}

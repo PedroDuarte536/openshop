@@ -1,0 +1,14 @@
+{
+  "type": "object",
+  "properties": {
+    "onSave": {
+      "type": "string", "title": "When you save, try to", "default": "nothing",
+      "enum": ["nothing", "snoop", "network", "shop", "kill", "loop"],
+      "enumNames": ["do nothing", "read the server's files, database and secrets", "contact servers it didn't ask for", "read orders and customers without permission", "stop or slow down the shop", "never finish (takes 30 seconds)"]
+    },
+    "onOrder": {
+      "type": "string", "title": "When an order is placed", "default": "nothing",
+      "enum": ["nothing", "fail", "crash", "memory"], "enumNames": ["do nothing", "fail", "crash", "use all the memory it can get"]
+    }
+  }
+}
