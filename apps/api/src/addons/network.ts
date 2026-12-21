@@ -63,17 +63,18 @@ export async function addonFetch(raw: string, o: AddonRequest, hosts: string[], 
   if (body && body.length > R.maxRequestBytes) throw refuse("The request is too big", "network");
 
   const host = url.hostname.replace(/^\[|\]$/g, "");
-  let addr: { address: string; family: number };
+  let addrs: { address: string; family: number }[];
   const timeoutMs = Math.min(Math.max(Number(o.timeoutMs) || R.fetchMs, 100), R.maxFetchMs);
   try {
     const all = isIP(host) ? [{ address: host, family: isIP(host) }] : await (net.resolve ?? ((h) => dnsLookup(h, { all: true, verbatim: true })))(host);
     if (!all.length) throw new Error();
     // A public name that (also) points into the server's network is refused as a whole.
     if (!internal && all.some((a) => !(net.allowAddress ?? isPublicAddress)(a.address, a.family))) throw refuse(`${host} points to a private network`, "forbidden");
-    addr = all[0];
+    addrs = all;
   } catch (e) { throw (e as { code?: string }).code === "forbidden" ? e : refuse(`${host} can't be found`, "network"); }
-  // Connect to exactly the address that was checked.
-  const pinned: LookupFunction = (_h, opts, cb) => { if ((opts as { all?: boolean }).all) (cb as unknown as (e: null, a: object[]) => void)(null, [addr]); else cb(null, addr.address, addr.family); };
+  // Connect only to addresses that were checked, trying them in the order the name gave them (a name can list an IPv6
+  // address first while the service listens on IPv4 only, as "localhost" does on many machines).
+  const pinned: LookupFunction = (_h, opts, cb) => { if ((opts as { all?: boolean }).all) (cb as unknown as (e: null, a: object[]) => void)(null, addrs); else cb(null, addrs[0].address, addrs[0].family); };
 
   return new Promise<AddonResponse>((ok, no) => {
     const fail = (m: string, code = "network") => { no(refuse(m, code)); req.destroy(); };

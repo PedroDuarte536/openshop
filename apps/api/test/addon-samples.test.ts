@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sampleZips } from "../../../scripts/build-sample-addons.ts";
-import { b64, zip, type Files } from "./addon-helpers.ts";
+import { b64, entries, zip, type Files } from "./addon-helpers.ts";
 import { make } from "./catalogue-helpers.ts";
 import { HOME, visitor } from "./shop-helpers.ts";
 
@@ -25,7 +25,15 @@ const page = async () => (await fetch(`http://${HOST}/`)).text();
 test("the zips of the test guide are built from the samples as they are now", () => {
   const now = sampleZips();
   assert.deepEqual(readdirSync(GUIDE).sort(), Object.keys(now).sort());
-  for (const [name, z] of Object.entries(now)) assert.ok(readFileSync(new URL(name, GUIDE)).equals(z), `${name} is out of date: node scripts/build-sample-addons.ts`);
+  // Compared by what is inside, not by the compressed bytes: those depend on the zlib build of the machine.
+  for (const [name, z] of Object.entries(now)) assert.deepEqual(entries(readFileSync(new URL(name, GUIDE))), entries(z), `${name} is out of date: node scripts/build-sample-addons.ts`);
+});
+
+test("entries() reads back what zip() wrote, and tells different contents apart", () => {
+  const a = entries(zip({ "a.txt": "one", "dir/b.txt": "two" }));
+  assert.deepEqual(a, new Map([["a.txt", Buffer.from("one")], ["dir/b.txt", Buffer.from("two")]]));
+  assert.notDeepEqual(a, entries(zip({ "a.txt": "one", "dir/b.txt": "TWO" })));
+  assert.notDeepEqual(a, entries(zip({ "a.txt": "one" })));
 });
 
 test("the sample carrier addon, from installing to removing", async () => {

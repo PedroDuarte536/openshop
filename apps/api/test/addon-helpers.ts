@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { crc32, deflateRawSync, gzipSync } from "node:zlib";
+import { crc32, deflateRawSync, gzipSync, inflateRawSync } from "node:zlib";
 
 export const manifest = (over: Record<string, unknown> = {}) => ({ manifestVersion: 1, id: "acme.parcel", type: "extension", name: "Acme Parcel", version: "1.0.0", developer: { name: "Acme" }, openshop: "^0.2.0", main: "index.js", ...over });
 export type Files = Record<string, string | Buffer>;
@@ -25,6 +25,19 @@ export function zip(files: Files | [string, string | Buffer][], opts: { symlink?
   const dir = Buffer.concat(central), end = Buffer.alloc(22), count = central.length / 2;
   end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(count, 8); end.writeUInt16LE(count, 10); end.writeUInt32LE(dir.length, 12); end.writeUInt32LE(offset, 16);
   return Buffer.concat([...local, dir, end]);
+}
+/** What a zip made by `zip()` holds: each file's name and bytes, whatever the compressed bytes look like. */
+export function entries(z: Buffer): Map<string, Buffer> {
+  const out = new Map<string, Buffer>();
+  const end = z.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  let at = z.readUInt32LE(end + 16);
+  for (let i = z.readUInt16LE(end + 10); i > 0; i--) {
+    const compressed = z.readUInt32LE(at + 20), n = z.readUInt16LE(at + 28), m = z.readUInt16LE(at + 30), k = z.readUInt16LE(at + 32), local = z.readUInt32LE(at + 42);
+    const start = local + 30 + z.readUInt16LE(local + 26) + z.readUInt16LE(local + 28);
+    out.set(z.toString("utf8", at + 46, at + 46 + n), inflateRawSync(z.subarray(start, start + compressed)));
+    at += 46 + n + m + k;
+  }
+  return out;
 }
 export const b64 = (b: Buffer) => b.toString("base64");
 

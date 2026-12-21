@@ -91,9 +91,13 @@ for (const [driver, make] of Object.entries(targets)) test(`moving to ${driver} 
       await sleep(30);
     }
   }));
-  const started = await a.api("POST", "/api/database/move", to.target);
-  assert.equal(started.statusCode, 202, started.body);
-  assert.equal((await b.api("POST", "/api/database/move", to.target)).json().code, "busy");
+  // Both servers ask at the same moment: one move starts, the other is refused. Refused as "busy" while the first move
+  // runs, or as "same_database" when a quick machine has finished it while the second request was still trying the
+  // target out. Either way only one move happens, which what follows checks.
+  const asked = await Promise.all([a, b].map((x) => x.api("POST", "/api/database/move", to.target)));
+  const started = asked.find((r) => r.statusCode === 202), refused = asked.find((r) => r !== started);
+  assert.ok(started, asked.map((r) => r.body).join(" | "));
+  assert.ok(["busy", "same_database"].includes(refused?.json().code), refused?.body);
   const m = await a.ended();
   assert.deepEqual([m.state, m.error], ["done", null]);
   await sleep(300);

@@ -273,6 +273,13 @@ test("a public name that points inside the network is refused; plain http only w
   assert.equal(await go("http://localhost:1/", ["localhost:1"]), "network");
 });
 
+test("a name that lists an IPv6 address first still reaches a service that only listens on IPv4", async () => {
+  reply = () => ({ status: 200, body: "{}" });
+  const v6First = { resolve: async () => [{ address: "::1", family: 6 }, { address: "127.0.0.1", family: 4 }] };
+  const r = await addonFetch(`http://${HOST}/`, {}, [HOST], async () => "", v6First);
+  assert.equal(r.status, 200);
+});
+
 // ------------------------------------------------------------------ data
 
 const SHIP = { storage: { collections: { shipments: { indexes: [{ fields: ["orderId"], unique: true }, { fields: ["status", "at"] }] } }, fields: { order: { shipmentId: { type: "string", title: "Shipment", index: true }, boxes: { type: "integer", minimum: 1 } } } } };

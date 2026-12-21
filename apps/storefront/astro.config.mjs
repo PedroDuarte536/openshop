@@ -24,9 +24,12 @@ const onlyTheseFiles = {
   load(id) {
     const file = id.replace(/[?#].*$/s, "").replace(/^\/@fs\//, "/");
     if (!isAbsolute(file)) return null;
+    const refuse = () => new Error(`A component can only use files of its own folder, and packages: ${file.split(sep).pop()} is somewhere else.`);
     let real;
-    try { real = realpathSync(file); } catch { return null; } // not a file: something Vite makes up
-    if (!folders.some((f) => real.startsWith(f))) throw new Error(`A component can only use files of its own folder, and packages: ${file.split(sep).pop()} is somewhere else.`);
+    // Only a path that isn't there is "something Vite makes up". One the compiler may not even look at (the permission
+    // model says so, on newer Node versions already when asking for its real path) is the very thing to refuse.
+    try { real = realpathSync(file); } catch (e) { if (e?.code === "ENOENT" || e?.code === "ENOTDIR") return null; throw refuse(); }
+    if (!folders.some((f) => real.startsWith(f))) throw refuse();
     return null;
   },
 };
