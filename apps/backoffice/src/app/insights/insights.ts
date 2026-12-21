@@ -5,9 +5,9 @@ import { forkJoin } from 'rxjs';
 import { addLocalDays } from '@openshop/pricing';
 import { ApiService, CampaignRow, ChoiceDay, ChoiceRow, DayRow, OfferRow, SavedRow, SearchMissRow, Summary } from '../api.service';
 import { city } from '../discounts/ui';
+import { money } from '../money';
 import { Columns, HBars, SegmentDef, Stacked, shortDay } from './charts';
 
-const money = (n: number) => `€${n.toFixed(2)}`;
 const CHOICE_DEFS: SegmentDef[] = [
   { key: 'codeMore', label: 'Chose the code, paying more', color: '#2B4BFF' },
   { key: 'autoMore', label: 'Chose the automatic offers, paying more', color: '#8B5CF6' },
@@ -34,13 +34,22 @@ const CHOICE_DEFS: SegmentDef[] = [
 
     @if (s(); as s) {
       <div class="kpis">
-        <div class="kpi"><small>Revenue</small><b>{{ m(s.revenue) }}</b><span [class]="deltaClass(s.revenue, s.previous.revenue)">{{ delta(s.revenue, s.previous.revenue) }}</span></div>
+        <div class="kpi"><small>Revenue from products</small><b>{{ m(s.revenue) }}</b><span [class]="deltaClass(s.revenue, s.previous.revenue)">{{ delta(s.revenue, s.previous.revenue) }}</span></div>
         <div class="kpi"><small>Orders</small><b>{{ s.orders }}</b><span [class]="deltaClass(s.orders, s.previous.orders)">{{ delta(s.orders, s.previous.orders) }}</span></div>
         <div class="kpi"><small>Orders with a discount</small><b>{{ s.ordersWithDiscount }}</b><span class="muted">{{ s.orders ? ((s.ordersWithDiscount / s.orders) * 100).toFixed(0) : 0 }}% of orders</span></div>
         <div class="kpi"><small>Discount cost</small><b>{{ m(s.discountCost) }}</b><span class="muted">{{ s.discountShare }}% of list-price sales</span></div>
         <div class="kpi"><small>Average discount</small><b>{{ m(s.avgDiscount) }}</b><span class="muted">per discounted order</span></div>
         <div class="kpi"><small>Average order</small><b>{{ m(s.avgOrderValue) }}</b><span [class]="deltaClass(s.avgOrderValue, s.previous.avgOrderValue)">{{ delta(s.avgOrderValue, s.previous.avgOrderValue) }}</span></div>
       </div>
+
+      @if (s.chargesByKind.length) {
+        <section class="card pad block"><h3>Delivery and other charges</h3>
+          <p class="hint-top">Charged on top of the products, so they aren't part of the revenue above.</p>
+          <table class="tbl mini charges"><thead><tr><th>For</th><th class="num">Orders</th><th class="num">Paid</th><th class="num">Taken off by offers</th></tr></thead><tbody>
+            @for (c of s.chargesByKind; track c.kind) { <tr><td>{{ c.title }}</td><td class="num">{{ c.orders }}</td><td class="num">{{ m(c.amount) }}</td><td class="num">{{ c.given ? m(c.given) : '' }}</td></tr> }
+            <tr><td class="cell-main">Total</td><td></td><td class="num cell-main">{{ m(s.charges) }}</td><td class="num cell-main">{{ s.chargesDiscount ? m(s.chargesDiscount) : '' }}</td></tr></tbody></table>
+        </section>
+      }
 
       <section class="card pad block">
         <div class="sec-row"><h3>Revenue and discount cost per day</h3><button class="btn sm" (click)="csv('/api/reports/discounts', 'day')">Download CSV</button></div>

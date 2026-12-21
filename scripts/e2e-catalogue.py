@@ -61,8 +61,8 @@ def main():
         def on_console(m):
             if m.type != "error": return
             url = (m.location or {}).get("url", "")
-            # Expected offline: web fonts. Everything else (CSP violations included) is a failure.
-            if "Failed to load resource" in m.text and re.search(r"fonts\.(googleapis|gstatic)\.com", url): return
+            # Expected: web fonts (this may run offline), and nobody signed in yet (401). Everything else is a failure.
+            if "Failed to load resource" in m.text and (re.search(r"fonts\.(googleapis|gstatic)\.com", url) or url.endswith("/api/shop/account")): return
             problems.append(f"console: {m.text} ({url})")
         def watch(page):
             page.on("console", on_console)
@@ -131,13 +131,17 @@ def main():
         page.goto(f"{BASE}/shop/product/{bundle['id']}")
         expect(page.locator(".os-bc")).to_contain_text("2 ×")
         expect(page.locator(".os-bc-save")).to_contain_text("Save")
-        page.locator("form.os-atc button").click()
-        page.wait_for_url(re.compile(r"/shop/cart"))
-        expect(page.locator("table.os-cart")).to_contain_text("Includes: 2 × Linen Mug, 1 × Breakfast Bowl")
-        page.fill("input[name=name]", "E2E Buyer"); page.fill("input[name=email]", "e2e.bundle@example.com"); page.fill("textarea[name=address]", "1 Road")
-        page.locator("form[action='/shop/checkout'] button").click()
+        page.get_by_role("button", name="Add to cart").click()
+        page.get_by_role("link", name="View cart").click()
+        expect(page.locator(".os-items")).to_contain_text("Includes: 2 × Linen Mug, 1 × Breakfast Bowl")
+        page.get_by_role("link", name="Checkout", exact=True).click()
+        page.get_by_label("Full name").fill("E2E Buyer"); page.get_by_label("Email").fill("e2e.bundle@example.com")
+        page.get_by_role("button", name="Continue").click()
+        page.get_by_label("Country").select_option("PT"); page.get_by_label("Address", exact=True).fill("1 Road"); page.get_by_label("Postcode").fill("1200-192"); page.get_by_label("Town or city").fill("Lisbon")
+        page.get_by_role("button", name="Continue").click()
+        page.get_by_role("button", name="Place order for").click()
         page.wait_for_url(re.compile(r"/shop/order/"))
-        expect(page.locator("table")).to_contain_text("Includes: 2 × Linen Mug, 1 × Breakfast Bowl")
+        expect(page.locator(".os-items")).to_contain_text("Includes: 2 × Linen Mug, 1 × Breakfast Bowl")
         assert admin("GET", f"/api/products/{mug['id']}")["stock"] == mug_before - 2
         mug_page = f"{BASE}/shop/product/{mug['id']}"
         page.goto(mug_page)
@@ -147,7 +151,7 @@ def main():
         # A VIP (client price on bowls) sees their own order when sorting by price.
         page.goto(f"{BASE}/shop/account")
         page.fill("input[name=email]", "priya.nair@example.com"); page.fill("input[name=password]", DEMO_PASSWORD)
-        page.locator("form[action='/shop/account/login'] button").click()
+        page.get_by_role("button", name="Sign in").click()
         expect(page.locator("h1")).to_contain_text("Hello")
         page.goto(f"{BASE}/shop?sort=price")
         time.sleep(1)
@@ -233,6 +237,7 @@ def main():
 
         # Link as variants from a selection.
         bo.goto(f"{BO}/products?q=E2E%20Import")
+        expect(bo.locator("tbody tr", has_text="E2E Import").first).to_be_visible()
         for r in bo.locator("tbody tr").all(): r.locator("td.w-chk input").check()
         bo.click("button:has-text('Link as variants')")
         expect(bo.locator(".drawer h2")).to_have_text("Link as variants")

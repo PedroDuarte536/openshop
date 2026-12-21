@@ -1,0 +1,26 @@
+---
+// What is around every page. It gets the page, the shop and the theme's settings, and the page itself in its <slot />.
+// Widgets are the page builder's: their forms, prices and the number in the cart work without any code here.
+import { Designed, Widget } from "openshop:shop";
+const { page, shop, settings } = Astro.props;
+const here = page.kind === "category" ? page.category.slug : null;
+---
+<div class:list={["nord", `nord--${settings.menu}`]}>
+  <header class="nord-menu">
+    <a class="nord-name" href="/">{shop.name}</a>
+    {settings.claim && <p class="nord-claim">{settings.claim}</p>}
+    <nav aria-label="Categories">
+      <a href="/shop" aria-current={here === "" ? "page" : undefined}>Everything</a>
+      {shop.categories.map((c) => <a href={`/shop/category/${c.slug}`} aria-current={here === c.slug ? "page" : undefined}>{c.name}</a>)}
+    </nav>
+    <div class="nord-tools">
+      <Widget type="searchBox" placeholder="Search" button="Go" />
+      <Widget type="cartLink" label="Cart" icon={false} />
+      <a href="/shop/account">Your account</a>
+    </div>
+  </header>
+  <div class="nord-body">
+    <main><slot /></main>
+    {settings.showFooter && <footer><Designed part="footer" /></footer>}
+  </div>
+</div>

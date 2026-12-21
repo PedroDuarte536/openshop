@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
-import { DiscountValidationError, normalizeDiscount, normalizeCode, price, toCents, type Discount, type LineInput, type PricingResult, type Shopper, type Usage, type VoucherInfo } from "@openshop/pricing";
+import { DiscountValidationError, MAX_CODES, normalizeDiscount, normalizeCode, price, toCents, type CostInput, type Discount, type LineInput, type PricingResult, type Shopper, type Usage, type VoucherInfo } from "@openshop/pricing";
 import { getSettings } from "./settings.ts";
 import { identityId } from "./identity.ts";
-import type { Cart, CartSelection, Db, DiscountDoc, Product } from "./types.ts";
+import { productsById } from "./catalogue/bundles.ts";
+import type { Cart, CartSelection, Db, DiscountDoc, OrderCharge, Product } from "./types.ts";
 import type { Account } from "./accounts.ts";
+import { canonical, joinsOf, tagOf } from "./costs.ts";
 import { CONFIG } from "./config.ts";
 
 /** Re-validates a stored offer (second layer). Invalid documents are skipped with a warning, never priced. */
@@ -28,10 +30,13 @@ export function createPricingService(db: Db): PricingService {
   let cache: { at: number; list: Discount[] } | null = null;
   const TTL = CONFIG.caches.offersMs;
   async function load(all: boolean): Promise<Discount[]> {
-    const { timezone } = await getSettings(db);
+    const { timezone } = await getSettings(db), joins = await joinsOf(db);
     const docs = await db.discounts.find(all ? {} : { status: "active" }, { sort: { createdAt: 1 } });
     const now = Date.now();
-    return docs.map((d) => loadDiscount(d, timezone)).filter((d): d is Discount => !!d && (all || !d.endsAt || Date.parse(d.endsAt) > now));
+    const list = docs.map((d) => loadDiscount(d, timezone)).filter((d): d is Discount => !!d && (all || !d.endsAt || Date.parse(d.endsAt) > now));
+    // Tags the owner joined are one and the same from here on.
+    for (const d of list) if (d.target.type === "costs") d.target = { type: "costs", tags: d.target.tags.map((t) => canonical(t, joins)) };
+    return list;
   }
   return {
     async candidates(opts = {}) {
@@ -65,9 +70,29 @@ export async function shopperContext(db: Db, discounts: Discount[], account: Acc
   return { shopper, ledger, identity };
 }
 
+/** The codes of a cart, and what is known about them. */
+async function vouchersOf(db: Db, given: string[] | undefined): Promise<{ codes: string[]; vouchers: VoucherInfo[] }> {
+  const codes = [...new Set((given ?? []).map(normalizeCode).filter((c): c is string => !!c))].slice(0, MAX_CODES), found = await Promise.all(codes.map((c) => db.voucherCodes.get(c)));
+  return { codes, vouchers: found.filter((v) => v !== null).map((v) => ({ code: v.id, discountId: v.discountId, kind: v.kind, usedCount: v.usedCount, assignedCustomerId: v.assignedCustomerId })) };
+}
+/** What addons charge, as the engine wants it. */
+export async function costInputs(db: Db, charges: OrderCharge[]): Promise<CostInput[]> {
+  const joins = charges.length ? await joinsOf(db) : new Map<string, string>();
+  return charges.map((c) => ({ tag: canonical(tagOf(c), joins), label: c.label, listCents: toCents(c.listAmount ?? c.amount) }));
+}
+
+/** The charges as they are paid: what offers took off each. `r.costs` are these charges, in the same order. */
+export const chargesAfter = (list: OrderCharge[], r: Pick<PricingResult, "costs" | "applied">): OrderCharge[] => list.map((c, n) => {
+  const x = r.costs[n];
+  if (!x.allocations.length) return c;
+  return { ...c, amount: x.cents / 100, listAmount: x.listCents / 100, discounts: x.allocations.map((a) => { const o = r.applied.find((y) => y.discountId === a.discountId)!; return { discountId: a.discountId, label: o.label, ...(o.code ? { code: o.code } : {}), amount: a.cents / 100 }; }) };
+});
+
 export interface CartQuote {
   result: PricingResult;
   products: Map<string, Product>;
+  /** What the bundles among them contain. */
+  components: Map<string, Product>;
   lines: LineInput[];
   discounts: Discount[];
   identity: string | null;
@@ -82,7 +107,9 @@ export interface CartQuote {
  */
 export async function priceItems(db: Db, svc: PricingService, opts: {
   items: { productId: string; qty: number }[]; codes?: string[]; selection?: CartSelection | null; email?: string | null;
-  account?: Account | null; now?: number; fresh?: boolean; all?: boolean; skipUnavailable?: boolean;
+  account?: Account | null; now?: number; fresh?: boolean; all?: boolean;
+  /** What comes on top of the products, and what may still come (tags, as addons name them). */
+  costs?: CostInput[]; openTags?: string[];
 }): Promise<CartQuote> {
   const merged = new Map<string, number>();
   for (const i of opts.items) merged.set(i.productId, Math.min((merged.get(i.productId) ?? 0) + i.qty, CONFIG.orders.maxQty));
@@ -94,25 +121,22 @@ export async function priceItems(db: Db, svc: PricingService, opts: {
     products.set(id, p);
     lines.push({ ...lineOf(p, qty), name: p.name });
   }
+  const inside = [...products.values()].flatMap((p) => p.bundle?.components.map((c) => c.productId) ?? []);
+  const components = inside.length ? await productsById(db, inside) : new Map<string, Product>();
   const discounts = await svc.candidates({ fresh: opts.fresh, all: opts.all });
-  const codes = (opts.codes ?? []).map(normalizeCode).filter((c): c is string => !!c).slice(0, 1);
-  const vouchers: VoucherInfo[] = [];
-  for (const code of codes) {
-    const v = await db.voucherCodes.get(code);
-    if (v) vouchers.push({ code, discountId: v.discountId, kind: v.kind, usedCount: v.usedCount, assignedCustomerId: v.assignedCustomerId });
-  }
+  const { codes, vouchers } = await vouchersOf(db, opts.codes), joins = opts.openTags?.length ? await joinsOf(db) : new Map<string, string>();
   const acc = opts.account ?? null;
   const { shopper, ledger, identity } = await shopperContext(db, discounts, acc, opts.email);
   const result = price({
-    now: opts.now ?? Date.now(), lines, shopper, discounts, codes, vouchers, ledger, profileLabels: acc?.profileLabels,
+    now: opts.now ?? Date.now(), lines, costs: opts.costs ?? [], openTags: (opts.openTags ?? []).map((t) => canonical(t, joins)), shopper, discounts, codes, vouchers, ledger, profileLabels: acc?.profileLabels,
     selection: { scenario: opts.selection?.scenario ?? null, declined: opts.selection?.declined ?? [] },
   });
-  return { result, products, lines, discounts, identity };
+  return { result, products, components, lines, discounts, identity };
 }
 
 /** What shoppers may see: no internal diagnostics. */
 export function publicResult(r: PricingResult) {
-  const { diagnostics: _d, ...rest } = r;
+  const { diagnostics: _d, tooMany: _t, choiceCodes: _c, ...rest } = r;
   return rest;
 }
 
@@ -132,9 +156,7 @@ export interface ShopperPricing {
 
 export async function shopperPricing(db: Db, svc: PricingService, cart: Cart | null, account: Account | null): Promise<ShopperPricing> {
   const discounts = await svc.candidates();
-  const codes = (cart?.codes ?? []).map(normalizeCode).filter((c): c is string => !!c).slice(0, 1);
-  const vouchers: VoucherInfo[] = [];
-  for (const code of codes) { const v = await db.voucherCodes.get(code); if (v) vouchers.push({ code, discountId: v.discountId, kind: v.kind, usedCount: v.usedCount, assignedCustomerId: v.assignedCustomerId }); }
+  const { codes, vouchers } = await vouchersOf(db, cart?.codes);
   const { shopper, ledger } = await shopperContext(db, discounts, account);
   const key = createHash("sha256").update(JSON.stringify([
     account?.customer.id ?? null, [...(account?.profileIds ?? [])].sort(), codes, vouchers.map((v) => [v.code, v.usedCount]), cart?.selection ?? null,

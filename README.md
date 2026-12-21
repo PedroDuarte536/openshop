@@ -1,12 +1,15 @@
 # OpenShop
 
-PrestaShop alternative. Monorepo (npm workspaces), TypeScript, Node 22+.
+PrestaShop alternative. Monorepo (npm workspaces), TypeScript, Node 26+ (addons run in its sandbox).
 
-- `packages/db` – `DataStore` interface + SQLite (default) and MongoDB adapters, one shared contract test.
-- `packages/renderer` – pure function: page-builder JSON -> static HTML/CSS. Published pages load one first-party script (`/assets/shop.js`) for prices and offers; the HTML never contains discount data.
+- `packages/db` – the `DataStore` interface every database has to fulfil, its checks, and copying from one database to another.
+- `packages/renderer` – pure function: page-builder JSON -> HTML/CSS. The HTML never contains discount data.
+- `apps/storefront` – the shop's pages (Astro, with Svelte for cart, checkout and account). The API compiles them and draws every page into a file; see `docs/backoffice-hosting.md`.
 - `packages/pricing` – pure, deterministic discounts engine (offers, vouchers, limits, time zones). Used by the API to charge and by the backoffice for previews.
 - `packages/iam` – pure: the 17 backoffice permissions, group templates, password policies and the backoffice feature registry. Used by the API to authorise and by the backoffice for menus and screens.
-- `apps/api` – Fastify API: products, pages (HTML rendered on save), `/s/:slug` storefront delivery.
+- `packages/addons` – pure: the addon manifest (`openshop.addon.json`, with a JSON Schema for editors), what addons can ask for, and which of it the owner must accept as a risk.
+- `apps/api` – Fastify API: everything the shop and the backoffice ask for, publishing the pages, addons.
+- `official` – addons that come from OpenShop: the databases (SQLite, PostgreSQL, MongoDB) and delivery; `examples/addons` – samples for developers.
 - `apps/backoffice` – Angular app: product management + page builder with live preview.
 
 ## Features
@@ -20,21 +23,24 @@ PrestaShop alternative. Monorepo (npm workspaces), TypeScript, Node 22+.
   - **Products are never deleted**: a visible product can only be hidden; a hidden one can be deleted after a confirmation page where the owner decides, for each bundle that contains it, to keep selling or hide the bundle. Deleted products stay in orders, bundles, offers and groups, and can be restored from "Deleted products".
 - Admin API behind login (scrypt password hashes, signed expiring tokens that can be revoked, login throttling per address and per account).
 - Backoffice team (see `docs/iam-plan-v2.md`): one owner account plus staff members in permission groups. 17 permissions (e.g. "Mark orders as shipped", "Update stock levels", "See customers"), 8 group templates (Shop manager, Fulfilment, Catalogue editor, Content editor, Promotions, Customer support, Finance, Read-only). Invitations without email: the owner creates a one-time link (72 h, revocable, token in the URL fragment) and sends it by hand; password reset links the same way. Remove (soft delete: history kept, restore by re-inviting) and suspend. Every API route declares its permission (the server won't start otherwise) and is checked on every request, so changes apply at the next click; the menu shows only what a member can use, and other addresses show a "No access" page. An owner-only Activity page lists sign-ins, pages visited, changes and refused requests (401/403), with filters, CSV and retention. Password policies for staff and for customers are editable (Settings → Security, owner only).
-- Public storefront: `/shop`, product pages, cookie-based cart, checkout, order confirmation. Everything works without JavaScript; one first-party script (`/assets/shop.js`) adds the visitor's discounts, loaded from the shop API. Pages get a strict CSP (scripts only from the shop itself, Trusted Types).
+- Public shop: finished pages (files), the same for everyone, with one header, footer and look. Browsing, searching and filtering work without JavaScript; the cart, the checkout and the account need it. What is personal (prices, offers, stock, cart) comes from the shop API. The checkout goes step by step: details, address, whatever addons ask, order. The server works out every amount, and nobody is charged one they haven't seen. Pages get a strict CSP (scripts only from the shop's own files, Trusted Types).
 - Visual page builder: sections > columns > 12 widgets, drag and drop on a live canvas, inline text editing, layers, undo/redo, tablet and mobile views with per-device style overrides, themes (colours, 4 font pairings), 12 ready-made sections and 3 page templates. The canvas shows the exact HTML the renderer publishes.
-- Pages are saved as a validated document and rendered to static HTML and CSS on save (scroll animations are CSS-only; prices and offers are filled in by the shop script, never stored in the HTML). Product grids are filled from the catalogue and re-rendered whenever products or categories change. `/` serves the page with slug `home`; the shop picks up its theme.
+- Pages are saved as a validated document. Saving one publishes it: after any change, every page of the shop is worked out again, and those that look different are replaced. The header, the footer, the colours and fonts are the shop's; a page can have its own, or none. `/` serves the page with slug `home`.
 - Essential pages (product, category, search) are designed in the builder like any page and filled with real data on every request; the editor shows sample data. The shop (`/shop`, `/shop/category/:slug`, `/search`, `/shop/product/:id`) uses them. Page addresses can be changed from the Pages list or the builder's address bar.
 - Every style value is validated in `packages/renderer` (colours, URLs, numbers, ids), so a hostile document can't inject HTML or CSS.
 - Orders take prices from the catalogue and the discounts engine only; stock and discount limits are checked and claimed atomically. No payment gateway: orders start as `pending` and are marked paid by hand.
-- Discounts (see `docs/discounts-plan.md`): shop-wide, category and product offers, and vouchers (one shared code or many single-use codes). Percent off, amount off or a fixed price, per item or once per order. Optional start and end in the shop's time zone (start defaults to now, may be in the past; no end = never). Minimum order value or quantity, total uses, maximum discount per order, and per-customer limits (number of purchases, € budget across purchases, first N orders). Each item gets its best price; a code can be combinable or compete with the automatic offers (shoppers see both totals and choose); limited offers can be saved for later. Shoppers see where every discount comes from and what other offers would cost. Backoffice: offer list and editor with live preview, codes (CSV via `Accept: text/csv`), redemptions, simulator, settings (time zone, display), history. Cancelling an order gives back what it claimed.
+- Discounts (see `docs/discounts-plan.md`): shop-wide, category and product offers, and vouchers (one shared code or many single-use codes). Percent off, amount off or a fixed price, per item or once per order. Optional start and end in the shop's time zone (start defaults to now, may be in the past; no end = never). Minimum order value or quantity, total uses, maximum discount per order, and per-customer limits (number of purchases, € budget across purchases, first N orders). Each item gets its best price; offers can be for delivery and whatever else addons charge (free delivery from €50, or only the standard one); each offer says which kinds of offers and codes it goes with, groups say "only one of these", and when that leaves several possibilities the best is preselected and shoppers see the others; limited offers can be saved for later. Shoppers see where every discount comes from and what other offers would cost. Backoffice: offer list and editor with live preview, codes (CSV via `Accept: text/csv`), redemptions, simulator, settings (time zone, display), history. Cancelling an order gives back what it claimed.
 - Customer accounts without an email server: the owner creates a one-time link (activation or password reset) and shares it; the customer sets a password. Client prices (offers for chosen customers), discount profiles (groups such as trade buyers, with their own offers; editing a profile applies to every member), personal codes, "Your offers" page. Customer prices never apply to a typed email, only to a signed-in account.
+- Addons (see `docs/addons.md`): the owner installs themes and extensions from a zip (backoffice or API) or a folder on the server, after seeing what each one can do and accepting, one by one, what could do harm. npm dependencies are downloaded at installation, exactly as the addon's lockfile pins them. Edited files stop an addon until it is reviewed again. Extensions run in a process of their own that can't reach the server's files, network or secrets, with settings forms, encrypted keys, events that are repeated until they succeed, and their own tables and values on orders. They can bring their own screens to the backoffice and panels to orders, products and customers (sandboxed), and values that staff edit on products. In the checkout they add steps (also with a Svelte component of their own), take the place of ours, and add charges such as delivery. They bring blocks for the page builder and for places in the shop. Themes change how the shop looks, from one stylesheet to every page: look at one first, use it, go back. OpenShop's own delivery addon (`official/openshop.delivery`) has prices by country, weight, value or pieces, places to pick up, labels, packing lists and tracking.
 - Insights: revenue and discount cost per day, by offer and by campaign, compared with the previous period; what shoppers chose when a code competed with the automatic offers (how many paid more to use an influencer's code); limited offers saved for later. All reports download as CSV.
 
 ## Run
     npm install
     ADMIN_EMAIL=you@x.io ADMIN_PASSWORD=... AUTH_SECRET=<long random> npm start -w @openshop/api
-    # SQLite file openshop.db by default; set MONGO_URL to use MongoDB. SHOP_URL=https://your.shop makes the
-    # backoffice show full customer account links. Without ADMIN_PASSWORD a first-run admin
+    # SQLite file openshop.db by default (DB_PATH); POSTGRES_URL or MONGO_URL for another database. The owner can move
+    # the shop to another one later, in the backoffice (docs/backoffice-hosting.md). SHOP_URL=https://your.shop makes the
+    # backoffice show full customer account links. SITE_DIR (default: site) is where the shop's finished pages are
+    # kept; the first start makes them, which takes a few seconds. Without ADMIN_PASSWORD a first-run admin
     # is created and its password printed once. Without AUTH_SECRET, sessions end on restart.
     # IMPORT_MEDIA_DIR=/srv/import-images lets product imports name image files in that folder (they are copied
     # into the uploads). Only this folder can be read; it can't be set from the backoffice. Unset: no server paths.
@@ -46,20 +52,28 @@ PrestaShop alternative. Monorepo (npm workspaces), TypeScript, Node 22+.
     # everywhere) and never creates a second owner; remove it from the environment once you have signed in.
     # Without AUTH_SECRET, sessions end on restart. Upgrading: the first start makes one existing user the owner and
     # puts any others in a "Shop manager (migrated)" group, so nobody loses access; everyone signs in once again.
-    cd apps/backoffice && npx ng serve    # proxies /api, /s/, /shop, /assets ... to :3000 (Angular CLI needs Node >= 22.22.3 or 24.15)
-    # production: docs/backoffice-hosting.md (backoffice security headers, reverse proxy and TRUST_PROXY,
-    # several API processes, database indexes)
-    npm test                              # every package + the backoffice unit tests (Angular CLI: Node >= 22.22.3 or 24)
-                                          # MONGO_URL=... also runs the DataStore contract against a real MongoDB
+    cd apps/backoffice && npx ng serve    # proxies /api, /s/, /shop, /assets ... to :3000
+    # production: docs/backoffice-hosting.md (backoffice security headers, the shop's pages and CDN, TRUST_PROXY,
+    # several API processes, databases)
+    npm test                              # every package + the backoffice unit tests
+                                          # POSTGRES_URL=... MONGO_URL=... also run the database checks and moves on real ones;
+                                          # TEST_DB=postgres (or mongo) runs every API test on it
     npm run coverage                      # the same, with line/branch/function coverage per file
-    npm run typecheck                     # TypeScript check of packages, API, scripts and the storefront script
+    npm run typecheck                     # TypeScript check of packages, API, scripts and the shop's browser code
 
 Browser tests (Python Playwright + Chromium; they place orders and create offers, so use a throw-away instance):
 
     DB_PATH=/tmp/e2e.db PORT=3100 ... npm start -w @openshop/api && API=http://localhost:3100 python3 scripts/seed-demo.py
-    API=http://localhost:3100 python3 scripts/e2e-storefront.py       # also prints the storefront script's line coverage
+    API=http://localhost:3100 python3 scripts/e2e-storefront.py
     BO=http://localhost:4300 python3 scripts/e2e-backoffice.py    # ng serve --port 4300 with a proxy to :3100
     API=http://localhost:3100 BO=http://localhost:4300 python3 scripts/e2e-catalogue.py   # search, filters, variants, bundles, import
+    # publishing, page builder, checkout with and without addons: needs seed-pages.ts and the pretend carrier as well
+    API=http://localhost:3100 BO=http://localhost:4300 python3 scripts/e2e-checkout.py
+    # offers on delivery, themes, the delivery addon, lists and start page, databases: the guides in docs/test-guide, row
+    # by row (6, 7, 8, 9a or 9b)
+    API=http://localhost:3100 BO=http://localhost:4300 python3 scripts/e2e-addons.py 6
+    # the shop moves between databases while one of its two servers is killed or frozen: nothing may be lost
+    python3 scripts/stress-database-move.py
 
 ## Configuration
 Every tunable number of the API is in `apps/api/src/config.ts`. The ones below can be changed when the server starts
@@ -74,6 +88,7 @@ limit and changes in code.
 | `IMPORT_RETENTION_DAYS` | 30 | How long import jobs and their rows are kept |
 | `ADMIN_SESSION_HOURS` | 8 | Backoffice sign-in duration |
 | `CUSTOMER_SESSION_DAYS` / `ACCOUNT_LINK_HOURS` | 30 / 72 | Customer sign-in duration, validity of activation and reset links |
+| `ADDON_MAX_MB` | 20 | Largest addon zip (other addon settings: `docs/addons.md`) |
 | `SEARCH_RATE_BURST` / `SEARCH_RATE_PER_SECOND` | 60 / 2 | Shop searches per visitor (IP) |
 | `SEARCH_BACKGROUND_REBUILD_FROM` | 5000 | From this many products, shop searches use the previous index while a new one builds |
 
@@ -82,7 +97,7 @@ Backoffice timings (search debounce, confirmation buttons, page size) are in `ap
 ## Demo data
 `scripts/demo-servers.sh seed` does everything below and starts a ready-to-test setup: the demo shop on :3000 with its
 backoffice on :4200, and an empty shop on :3001 / :4201 for restoring a backup (`start`, `stop` and `status` too; set
-`NODE_FOR_NG=/path/to/node/bin` if your default Node is too old for the Angular CLI). `docs/test-guide.md` walks
+`NODE_BIN=/path/to/node/bin` if your default Node is older than 26). `docs/test-guide.md` walks
 through every catalogue flow on that setup, with sample import files in `docs/test-guide/`.
 
 `python3 scripts/seed-demo.py` fills a running shop with a realistic catalogue (Maison Dune, ceramics): 5 categories, 25 products with generated photos, 12 orders from 8 customers, demo offers (shop time zone Europe/Lisbon), an influencer code (MARTA10), customer accounts (password `dune-demo-2026`: Jonas Weber and Erik Lindqvist in the "Trade buyers" profile, Priya Nair with a VIP price on bowls, Sofia Rossi with a personal code). Then, with the API stopped, `DB_PATH=./demo-data/db.sqlite node scripts/seed-history.ts` adds 60 days of orders through the real checkout so Insights has history. It needs Pillow, reads the login from `.env.demo` (copy `.env.demo.example`), and is safe to re-run. `--only "Linen Mug,Bud Vase"` regenerates just those products. `python3 scripts/seed-catalogue.py` then adds the catalogue demo: SKUs, properties (with an internal Supplier), two variant groups (the 7-product example of the plan, §2.8.7, and a mug by colour), three bundles, and sample images in `IMPORT_MEDIA_DIR` for the import files.

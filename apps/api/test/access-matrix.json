@@ -1,5 +1,5 @@
 {
- "_comment": "The access matrix of docs/iam-plan-v2.md \u00a72.12 as data. Read by apps/api/test/access-matrix.test.ts, scripts/e2e-access.py and scripts/seed-demo.py. 'allowed' is the reviewed expectation; 'needs' is the rule; the test checks that both agree.",
+ "_comment": "The access matrix of docs/iam-plan-v2.md §2.12 as data. Read by apps/api/test/access-matrix.test.ts, scripts/e2e-access.py and scripts/seed-demo.py. 'allowed' is the reviewed expectation; 'needs' is the rule; the test checks that both agree.",
  "password": "dune-staff-2026",
  "personas": [
   {
@@ -147,6 +147,11 @@
     {
      "method": "GET",
      "url": "/api/categories",
+     "status": 200
+    },
+    {
+     "method": "GET",
+     "url": "/api/product-addon-fields",
      "status": 200
     }
    ]
@@ -454,6 +459,11 @@
      "method": "GET",
      "url": "/api/orders",
      "status": 200
+    },
+    {
+     "method": "GET",
+     "url": "/api/orders/{fresh.order}",
+     "status": 200
     }
    ]
   },
@@ -650,7 +660,7 @@
   },
   {
    "id": "D1",
-   "label": "See offers and profiles; simulator (no customer)",
+   "label": "See offers, profiles, groups and costs; simulator (no customer)",
    "needs": "discounts.view",
    "allowed": [
     "olivia",
@@ -697,6 +707,16 @@
      "method": "GET",
      "url": "/api/audit?entity=discount&id={discount}",
      "status": 200
+    },
+    {
+     "method": "GET",
+     "url": "/api/costs",
+     "status": 200
+    },
+    {
+     "method": "GET",
+     "url": "/api/offer-groups",
+     "status": 200
     }
    ]
   },
@@ -733,7 +753,7 @@
   },
   {
    "id": "D3",
-   "label": "Create, edit, pause, archive, delete offers; profiles",
+   "label": "Create, edit, pause, archive, delete offers; profiles, groups, costs",
    "needs": "discounts.manage",
    "allowed": [
     "olivia",
@@ -811,6 +831,37 @@
      "method": "DELETE",
      "url": "/api/discount-profiles/{fresh.profile}",
      "status": 204
+    },
+    {
+     "method": "PUT",
+     "url": "/api/costs/{uniq}",
+     "status": 404,
+     "body": {
+      "joinedTo": null
+     }
+    },
+    {
+     "method": "POST",
+     "url": "/api/offer-groups",
+     "status": 201,
+     "body": {
+      "name": "Matrix {uniq}"
+     }
+    },
+    {
+     "method": "PUT",
+     "url": "/api/offer-groups/{uniq}",
+     "status": 404,
+     "body": {
+      "name": "x",
+      "discountIds": [],
+      "version": 1
+     }
+    },
+    {
+     "method": "DELETE",
+     "url": "/api/offer-groups/{uniq}",
+     "status": 404
     }
    ]
   },
@@ -989,7 +1040,7 @@
   },
   {
    "id": "P1",
-   "label": "Pages: list, open builder, save/publish, rename, delete",
+   "label": "Pages: list, open builder, save/publish, rename, delete, themes",
    "needs": "pages.manage",
    "allowed": [
     "olivia",
@@ -1040,6 +1091,57 @@
      "method": "DELETE",
      "url": "/api/pages/{fresh.page}",
      "status": 204
+    },
+    {
+     "method": "GET",
+     "url": "/api/look",
+     "status": 200
+    },
+    {
+     "method": "PUT",
+     "url": "/api/look",
+     "status": 200,
+     "body": {
+      "theme": {
+       "primary": "#2B4BFF"
+      }
+     }
+    },
+    {
+     "method": "GET",
+     "url": "/api/site",
+     "status": 200
+    },
+    {
+     "method": "POST",
+     "url": "/api/site/publish",
+     "status": 200
+    },
+    {
+     "method": "GET",
+     "url": "/api/themes",
+     "status": 200
+    },
+    {
+     "method": "GET",
+     "url": "/api/blocks",
+     "status": 200
+    },
+    {
+     "method": "POST",
+     "url": "/api/themes/preview",
+     "status": 404,
+     "body": {
+      "id": "no.theme"
+     }
+    },
+    {
+     "method": "PUT",
+     "url": "/api/themes/current",
+     "status": 404,
+     "body": {
+      "id": "no.theme"
+     }
     }
    ]
   },
@@ -1111,6 +1213,11 @@
        "showBadge": true
       }
      }
+    },
+    {
+     "method": "GET",
+     "url": "/api/settings/choices",
+     "status": 200
     }
    ]
   },
@@ -1314,6 +1421,137 @@
    ]
   },
   {
+   "id": "X5",
+   "label": "Addons: list, review, install, turn on and off, settings, log, events, remove, erase data",
+   "needs": "sudo",
+   "allowed": [
+    "olivia"
+   ],
+   "api": [
+    {
+     "method": "GET",
+     "url": "/api/addons",
+     "status": 200
+    },
+    {
+     "method": "POST",
+     "url": "/api/addons/review",
+     "status": 200,
+     "body": {
+      "zip": "{addonZip}"
+     }
+    },
+    {
+     "method": "POST",
+     "url": "/api/addons",
+     "status": 200,
+     "body": {
+      "zip": "{addonZip}"
+     }
+    },
+    {
+     "method": "GET",
+     "url": "/api/addons/{addon}",
+     "status": 200
+    },
+    {
+     "method": "POST",
+     "url": "/api/addons/{addon}/disable",
+     "status": 200
+    },
+    {
+     "method": "POST",
+     "url": "/api/addons/{addon}/enable",
+     "status": 200
+    },
+    {
+     "method": "GET",
+     "url": "/api/addons/{addon}/settings",
+     "status": 200
+    },
+    {
+     "method": "PUT",
+     "url": "/api/addons/{addon}/settings",
+     "status": 409,
+     "body": {
+      "values": {},
+      "version": 99
+     }
+    },
+    {
+     "method": "PUT",
+     "url": "/api/addons/{addon}/slots",
+     "status": 200,
+     "body": {
+      "off": []
+     }
+    },
+    {
+     "method": "GET",
+     "url": "/api/addons/{addon}/log",
+     "status": 200
+    },
+    {
+     "method": "GET",
+     "url": "/api/addons/{addon}/events",
+     "status": 200
+    },
+    {
+     "method": "POST",
+     "url": "/api/addons/{addon}/events/retry",
+     "status": 200
+    },
+    {
+     "method": "DELETE",
+     "url": "/api/addons/{fresh.addon}",
+     "status": 200
+    },
+    {
+     "method": "DELETE",
+     "url": "/api/addons/{addon}/data",
+     "status": 409
+    }
+   ]
+  },
+  {
+   "id": "X6",
+   "label": "Database: see it, try another one, move to it, stop the move",
+   "needs": "sudo",
+   "allowed": [
+    "olivia"
+   ],
+   "api": [
+    {
+     "method": "GET",
+     "url": "/api/database",
+     "status": 200
+    },
+    {
+     "method": "POST",
+     "url": "/api/database/check",
+     "status": 404,
+     "body": {
+      "driver": "nobody.nothing",
+      "values": {}
+     }
+    },
+    {
+     "method": "POST",
+     "url": "/api/database/move",
+     "status": 404,
+     "body": {
+      "driver": "nobody.nothing",
+      "values": {}
+     }
+    },
+    {
+     "method": "POST",
+     "url": "/api/database/cancel",
+     "status": 409
+    }
+   ]
+  },
+  {
    "id": "A1",
    "label": "Sign in; My account; change own password; sign out everywhere",
    "needs": "authenticated",
@@ -1382,6 +1620,49 @@
      "relogin": true
     }
    ]
+  },
+  {
+   "id": "A2",
+   "label": "Addons' pages and buttons in the backoffice: which there are for me (each then has its own permission)",
+   "needs": "authenticated",
+   "allowed": [
+    "olivia",
+    "sam",
+    "pat",
+    "cleo",
+    "dana",
+    "max",
+    "suki",
+    "finn",
+    "vera",
+    "nico",
+    "mia"
+   ],
+   "api": [
+    {
+     "method": "GET",
+     "url": "/api/addon-views",
+     "status": 200
+    },
+    {
+     "method": "POST",
+     "url": "/api/addon-views/{addon}/{none}/call",
+     "status": 404,
+     "body": {
+      "action": "x"
+     }
+    },
+    {
+     "method": "POST",
+     "url": "/api/addon-buttons/{addon}/{none}",
+     "status": 404,
+     "body": {
+      "ids": [
+       "none"
+      ]
+     }
+    }
+   ]
   }
  ],
  "menus": {
@@ -1393,6 +1674,7 @@
    "Customers",
    "Insights",
    "Pages",
+   "Addons",
    "Activity",
    "Settings",
    "Team",
@@ -1546,6 +1828,26 @@
    ]
   },
   {
+   "path": "/discounts/costs",
+   "allowed": [
+    "olivia",
+    "sam",
+    "max",
+    "finn",
+    "vera"
+   ]
+  },
+  {
+   "path": "/discounts/groups",
+   "allowed": [
+    "olivia",
+    "sam",
+    "max",
+    "finn",
+    "vera"
+   ]
+  },
+  {
    "path": "/customers",
    "allowed": [
     "olivia",
@@ -1571,6 +1873,27 @@
     "sam",
     "dana",
     "mia"
+   ]
+  },
+  {
+   "path": "/themes",
+   "allowed": [
+    "olivia",
+    "sam",
+    "dana",
+    "mia"
+   ]
+  },
+  {
+   "path": "/addons",
+   "allowed": [
+    "olivia"
+   ]
+  },
+  {
+   "path": "/database",
+   "allowed": [
+    "olivia"
    ]
   },
   {

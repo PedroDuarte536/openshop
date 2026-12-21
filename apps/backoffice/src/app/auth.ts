@@ -2,7 +2,7 @@ import { Component, inject, signal } from '@angular/core';
 import { HttpInterceptorFn } from '@angular/common/http';
 import { CanActivateFn, RedirectCommand, Router } from '@angular/router';
 import { FormsModule } from '@angular/forms';
-import { catchError, map, of, tap } from 'rxjs';
+import { catchError, map, of, switchMap, tap } from 'rxjs';
 import { ART } from '@openshop/renderer';
 import type { Requirement } from '@openshop/iam';
 import { ApiService } from './api.service';
@@ -46,7 +46,7 @@ export const accessGuard: CanActivateFn = (route, state) => {
 export const homeGuard: CanActivateFn = () => {
   const api = inject(ApiService), router = inject(Router);
   if (!api.token()) return router.parseUrl('/login');
-  return api.ensureMe().pipe(map((me) => router.parseUrl(me.mustChangePassword ? '/account' : api.landing())), catchError(() => of(router.parseUrl('/login'))));
+  return api.ensureMe().pipe(switchMap((me) => (me.mustChangePassword ? of('/account') : api.home())), map((url) => router.parseUrl(url)), catchError(() => of(router.parseUrl('/login'))));
 };
 
 /** Pages for any signed-in member (No access yet). */

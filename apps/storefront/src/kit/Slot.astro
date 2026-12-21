@@ -1,0 +1,7 @@
+---
+// A place where addons' blocks appear by themselves. The names are in docs/addons.md.
+import Block from "../components/Block.astro";
+interface Props { name: string }
+const { name } = Astro.props, list = Astro.locals.page.shop.slots[name] ?? [];
+---
+{list.map((b) => <Block id={b.block} settings={b.settings} />)}

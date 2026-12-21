@@ -5,15 +5,20 @@ import { Router, RouterLink } from '@angular/router';
 import { ApiService, AccountLink, CustomerDetail, DiscountView, Profile } from '../api.service';
 import { STATE_CLASS, STATE_LABEL } from '../discounts/ui';
 import { UI } from '../config';
+import { AddonButtons } from '../addons/lists';
+import { AddonPanels } from '../addons/panels';
+import { MoneyPipe } from '../money';
 
 @Component({
   selector: 'app-customer',
-  imports: [FormsModule, RouterLink, DatePipe],
+  imports: [MoneyPipe, FormsModule, RouterLink, DatePipe, AddonButtons, AddonPanels],
   template: `
     @if (c(); as c) {
       <header class="page-h">
         <div><a class="back-link" routerLink="/customers">← Customers</a><h1>{{ c.name }}</h1><p>{{ c.email }} · {{ c.identityOrders }} {{ c.identityOrders === 1 ? 'order' : 'orders' }}</p></div>
+        <div class="acts-h"><app-addon-buttons on="customer" [ids]="[c.id]" (done)="said.set($event.message); load()" (failed)="said.set($event)" /></div>
       </header>
+      @if (said()) { <p class="note-box" role="status">{{ said() }}</p> }
 
       <div class="grid2">
         <section class="card pad">
@@ -93,7 +98,7 @@ import { UI } from '../config';
           <h3>Use of limited offers</h3>
           @if (c.usage.length) {
             <table class="tbl mini"><thead><tr><th>Offer</th><th class="num">Orders</th><th class="num">Discount received</th></tr></thead><tbody>
-              @for (u of c.usage; track u.discountId) { <tr><td><a [routerLink]="['/discounts', u.discountId]">{{ u.offer }}</a></td><td class="num">{{ u.orders }}</td><td class="num">€{{ u.amount.toFixed(2) }}</td></tr> }
+              @for (u of c.usage; track u.discountId) { <tr><td><a [routerLink]="['/discounts', u.discountId]">{{ u.offer }}</a></td><td class="num">{{ u.orders }}</td><td class="num">{{ u.amount | money }}</td></tr> }
             </tbody></table>
           } @else { <p class="cell-sub">None yet.</p> }
         </section>
@@ -101,11 +106,13 @@ import { UI } from '../config';
           <h3>Orders</h3>
           @if (c.orders.length) {
             <table class="tbl mini"><tbody>
-              @for (o of c.orders; track o.id) { <tr><td class="cell-sub">{{ o.createdAt | date: 'd MMM y' }}</td><td>{{ o.status }}</td><td class="num">@if (o.discountTotal) { <span class="cell-sub">−€{{ o.discountTotal.toFixed(2) }}</span> }</td><td class="num cell-main">€{{ o.total.toFixed(2) }}</td></tr> }
+              @for (o of c.orders; track o.id) { <tr><td class="cell-sub">{{ o.createdAt | date: 'd MMM y' }}</td><td>{{ o.status }}</td><td class="num">@if (o.discountTotal) { <span class="cell-sub">−{{ o.discountTotal | money }}</span> }</td><td class="num cell-main">{{ o.total | money }}</td></tr> }
             </tbody></table>
           } @else { <p class="cell-sub">No orders yet.</p> }
         </section>
       </div>
+
+      <app-addon-panels on="customer" [recordId]="c.id" (changed)="load()" />
 
       @if (canDelete) {
       <section class="card pad block danger-zone">
@@ -130,7 +137,7 @@ export class CustomerPage {
   id = input.required<string>();
   c = signal<CustomerDetail | null>(null);
   profiles = signal<Profile[]>([]); discounts = signal<DiscountView[]>([]);
-  newLink = signal<AccountLink | null>(null); copied = signal(false); msg = signal(''); codeMsg = signal(''); error = signal(''); armed = signal(false);
+  newLink = signal<AccountLink | null>(null); copied = signal(false); msg = signal(''); said = signal(''); codeMsg = signal(''); error = signal(''); armed = signal(false);
   profileId = ''; lastDay = ''; voucherId = ''; prefix = '';
   stateLabel = STATE_LABEL; stateClass = STATE_CLASS;
   otherProfiles = computed(() => this.profiles().filter((p) => !this.c()?.profiles.some((x) => x.id === p.id)));

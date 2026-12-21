@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { price, type Discount, type PriceInput, type VoucherInfo } from "../src/index.ts";
+import { clash, price, type Discount, type PriceInput, type VoucherInfo } from "../src/index.ts";
 import { NOW, guest, offer } from "./helpers.ts";
 
 // Seeded PRNG (mulberry32) so failures are reproducible.
@@ -24,7 +24,7 @@ function randomCase(seed: number): PriceInput {
     const target = pick([{ type: "all" }, { type: "products", productIds: [pick(products), pick(products)].filter((v, k, a) => a.indexOf(v) === k) }, { type: "categories", categoryIds: [pick(cats)] }]);
     const trigger = !codeId && r() < 0.25 ? "code" : "automatic";
     const d = offer({
-      scope, effect, target, trigger, priority: int(0, 3), combinable: r() < 0.5,
+      scope, effect, target, trigger, priority: int(0, 3), together: { products: trigger === "automatic" || r() < 0.5 },
       excludeProductIds: r() < 0.2 ? [pick(products)] : [],
       conditions: { minSubtotalCents: r() < 0.3 ? int(1, 40000) : null, minQty: r() < 0.2 ? int(1, 6) : null },
       perCustomer: { maxAmountCents: r() < 0.25 ? int(1, 5000) : null, firstOrders: r() < 0.1 ? 1 : null, maxOrders: r() < 0.1 ? 2 : null },
@@ -33,10 +33,15 @@ function randomCase(seed: number): PriceInput {
     if (trigger === "code") codeId = d.id;
     discounts.push(d);
   }
+  // Some have costs, offers on them, groups and switches.
+  const costs = r() < 0.6 ? ["delivery.standard", "delivery.express", "wrapping"].filter(() => r() < 0.5).map((tag) => ({ tag, label: tag, listCents: int(0, 2000) })) : undefined;
+  for (let i = 0; i < int(0, 3); i++) discounts.push(offer({ target: { type: "costs", tags: [pick(["delivery", "delivery.express", "wrapping"])] }, effect: pick([{ type: "percent", bp: int(1, 10000) }, { type: "amountOff", cents: int(1, 2000) }, { type: "fixedPrice", cents: int(0, 2000) }]), conditions: { minSubtotalCents: r() < 0.4 ? int(1, 40000) : null }, limits: { maxDiscountPerOrderCents: r() < 0.2 ? int(1, 1000) : null } }, { id: `c${seed}-${i}` }));
+  const rules = discounts.map((d) => ({ ...d, groupIds: ["g1", "g2"].filter(() => r() < 0.15), together: { ...d.together, products: d.together.products && r() < 0.9, costs: r() < 0.9 } }));
+  discounts.splice(0, discounts.length, ...rules);
   const vouchers: VoucherInfo[] = codeId ? [{ code: "RANDOM", discountId: codeId, kind: "shared", usedCount: 0, assignedCustomerId: null }] : [];
   const knownShopper = r() < 0.5;
   return {
-    now: NOW, lines, discounts, codes: codeId ? ["RANDOM"] : [], vouchers,
+    now: NOW, lines, costs, openTags: r() < 0.5 ? ["delivery"] : [], discounts, codes: codeId ? ["RANDOM"] : [], vouchers,
     shopper: knownShopper ? { ...guest, identityId: "x" } : guest,
     ledger: knownShopper ? { identityOrders: int(0, 2), usage: Object.fromEntries(discounts.map((d) => [d.id, { orders: int(0, 2), amountCents: int(0, 3000) }])) } : undefined,
     selection: { scenario: r() < 0.3 ? pick(["automatic", "code"]) : null, declined: discounts.filter(() => r() < 0.15).map((d) => d.id) },
@@ -59,6 +64,8 @@ test("randomised: invariants, order independence and honest scenario totals (500
         for (const a of l.allocations) assert.ok(named(a.discountId), `${ctx}: only offers naming the bundle take money off it`);
       }
     });
+    // offers on products and on costs never mix, and what applies together may go together
+    for (const a of res.applied) { const d = inp.discounts.find((x) => x.id === a.discountId)!; assert.equal(a.on === "costs", d.target.type === "costs", ctx); for (const b of res.applied) if (a !== b) assert.equal(clash(d, inp.discounts.find((x) => x.id === b.discountId)!), null, ctx); }
     // same result whatever order the offers come in
     const shuffled = price({ ...inp, discounts: [...inp.discounts].reverse() });
     assert.equal(shuffled.quote, res.quote, ctx);
@@ -66,7 +73,8 @@ test("randomised: invariants, order independence and honest scenario totals (500
     // each scenario's advertised total is what you get when you pick it
     for (const s of res.scenarios) {
       const picked = price({ ...inp, selection: { ...inp.selection, scenario: s.key } });
-      assert.equal(picked.totalCents, s.totalCents, `${ctx}: scenario ${s.key}`);
+      assert.equal(picked.payCents, s.totalCents, `${ctx}: scenario ${s.key}`);
+      assert.ok(s.totalCents >= res.scenarios.find((x) => x.best)!.totalCents, `${ctx}: the best is the cheapest`);
     }
     if (res.scenarios.length) assert.equal(res.scenarios.filter((s) => s.selected).length, 1, ctx);
     // each save-for-later choice's advertised total is what you get when you toggle it
@@ -74,7 +82,7 @@ test("randomised: invariants, order independence and honest scenario totals (500
       const declined = new Set(inp.selection?.declined ?? []);
       if (c.declined) declined.delete(c.discountId); else declined.add(c.discountId);
       const toggled = price({ ...inp, selection: { ...inp.selection, declined: [...declined] } });
-      assert.equal(toggled.totalCents, c.totalIfToggled, `${ctx}: choice ${c.label}`);
+      assert.equal(toggled.payCents, c.totalIfToggled, `${ctx}: choice ${c.label}`);
     }
   }
 });

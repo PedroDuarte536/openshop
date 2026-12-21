@@ -1,0 +1,33 @@
+{
+  "$schema": "../../../packages/addons/openshop.addon.schema.json",
+  "manifestVersion": 1,
+  "id": "acme.troublemaker",
+  "type": "extension",
+  "name": "Troublemaker",
+  "description": "Tries things an addon must not be able to do, so you can see what happens. Harmless: that is the point.",
+  "version": "1.0.0",
+  "developer": {
+    "name": "Acme"
+  },
+  "openshop": "^0.2.2",
+  "main": "index.js",
+  "settings": "settings.schema.json",
+  "events": [
+    "order.placed"
+  ],
+  "capabilities": {
+    "backoffice": [
+      "screens"
+    ]
+  },
+  "backoffice": {
+    "folder": "ui",
+    "screens": [
+      {
+        "id": "breakout",
+        "title": "Break out",
+        "file": "ui/breakout.html"
+      }
+    ]
+  }
+}

@@ -1,5 +1,6 @@
 import { Injectable, computed, signal } from '@angular/core';
 import { DEFAULT_THEME, cloneWithNewIds, newSection, newWidget, normTheme, normalizeDoc, uid } from '@openshop/renderer';
+import type { BlockInfo } from '../api.service';
 import type { Device, Node, NodeType, PageDoc, Style, Theme, WidgetType } from '@openshop/renderer';
 
 export type Doc = PageDoc & { theme: Theme };
@@ -12,7 +13,7 @@ export const NAMES: Record<NodeType, string> = {
   iconBox: 'Icon box', stat: 'Stat', testimonial: 'Testimonial', faq: 'FAQ', gallery: 'Gallery', productGrid: 'Products',
   productTitle: 'Product name', productPrice: 'Price', productDescription: 'Description', productGallery: 'Product photos', addToCart: 'Add to cart',
   searchBox: 'Search box', dynamicTitle: 'Page title', categoryNav: 'Categories', productOffers: 'Offers',
-  searchFilters: 'Filters', resultsBar: 'Results bar', productSpecs: 'Product details', bundleContents: 'Bundle contents', productBundles: 'In bundles', productVariants: 'Variants',
+  addonBlock: 'From an addon', searchFilters: 'Filters', shopName: 'Logo', cartLink: 'Cart link', resultsBar: 'Results bar', productSpecs: 'Product details', bundleContents: 'Bundle contents', productBundles: 'In bundles', productVariants: 'Variants',
 };
 
 interface Loc { list: Node[]; index: number; parent: Node | null }
@@ -43,6 +44,14 @@ export class BuilderStore {
   dirty = signal(false);
   canUndo = signal(false);
   canRedo = signal(false);
+  /** The look every page shares. The page uses it, and changes it for all of them, unless it has its own. */
+  shopTheme = signal<Theme>(DEFAULT_THEME);
+  ownLook = signal(false);
+  /** "shop": between the shop's header and footer. */
+  layout = signal<'shop' | 'bare'>('shop');
+  /** What addons and the theme bring for pages. */
+  blocks = signal<BlockInfo[]>([]);
+  nameOf(n: Node): string { return n.type === 'addonBlock' ? this.blocks().find((b) => b.id === n.props['block'])?.title ?? NAMES.addonBlock : NAMES[n.type]; }
 
   private past: string[] = [];
   private future: string[] = [];
@@ -60,11 +69,16 @@ export class BuilderStore {
     return walk(this.doc().nodes, []) ?? [];
   });
 
-  load(d: { title: string; theme?: Partial<Theme>; nodes: Node[] }) {
-    this.doc.set({ title: d.title, theme: normTheme(d.theme), nodes: d.nodes });
+  /** `theme`: a look of the page's own. Without it, the shop's (`look`). */
+  load(d: { title: string; theme?: Partial<Theme> | null; layout?: 'shop' | 'bare'; nodes: Node[] }, look: Partial<Theme> = {}) {
+    const shop = normTheme(look);
+    this.shopTheme.set(shop); this.ownLook.set(!!d.theme); this.layout.set(d.layout ?? 'shop');
+    this.doc.set({ title: d.title, theme: d.theme ? normTheme({ ...d.theme, currency: shop.currency }) : shop, nodes: d.nodes });
     this.past = []; this.future = []; this.selectedId.set(null); this.dirty.set(false); this.syncFlags();
   }
-  markSaved() { this.dirty.set(false); }
+  markSaved() { if (!this.ownLook()) this.shopTheme.set(this.doc().theme); this.dirty.set(false); }
+  setOwnLook(own: boolean) { this.ownLook.set(own); if (!own) this.setTheme(this.shopTheme()); this.dirty.set(true); }
+  setAround(v: 'shop' | 'bare') { this.layout.set(v); this.dirty.set(true); }
 
   find(id: string): Node | null { const l = locate(this.doc().nodes, id); return l ? l.list[l.index] : null; }
   parentOf(id: string): Node | null { return locate(this.doc().nodes, id)?.parent ?? null; }
@@ -137,7 +151,7 @@ export class BuilderStore {
 
   insertNew(kind: Kind, item: any, targetId: string | null, pos: Pos) {
     let node: Node;
-    if (kind === 'widget') node = newWidget(item.type as WidgetType);
+    if (kind === 'widget') { node = newWidget(item.type as WidgetType); if (item.props) node.props = structuredClone(item.props); }
     else if (kind === 'section') node = item.build ? item.build() : item.spans ? newSection(item.spans) : item;
     else return;
     let selectId: string | null = null;
@@ -146,13 +160,13 @@ export class BuilderStore {
   }
 
   /** Adds a widget to the selected column (or the last column on the page); used by click-to-add. */
-  addWidget(type: WidgetType) {
+  addWidget(type: WidgetType, props?: Record<string, unknown>) {
     const sel = this.selected();
     let target: string | null = null, pos: Pos = 'end';
     if (sel?.type === 'column') { target = sel.id; pos = 'inside'; }
     else if (sel && sel.type !== 'section') { target = sel.id; pos = 'after'; }
     else if (sel?.type === 'section') { target = sel.children?.[0]?.id ?? null; pos = 'inside'; }
-    this.insertNew('widget', { type }, target, pos);
+    this.insertNew('widget', { type, ...(props ? { props } : {}) }, target, pos);
   }
   addSectionTemplate(item: any) { this.insertNew('section', item, null, 'end'); }
 
@@ -281,7 +295,8 @@ export class BuilderStore {
 
   setTitle(title: string) { this.commit((d) => { d.title = title; }, 'title'); }
   setTheme(patch: Partial<Theme>) { this.commit((d) => { d.theme = { ...d.theme, ...patch }; }, `theme:${Object.keys(patch).join(',')}`); }
-  replaceAll(theme: Partial<Theme>, nodes: Node[]) { this.commit((d) => { d.theme = normTheme(theme); d.nodes = nodes; }); this.selectedId.set(null); }
+  /** A template's colours are only taken for a page with a look of its own: they would change every page. */
+  replaceAll(theme: Partial<Theme>, nodes: Node[]) { this.commit((d) => { if (this.ownLook()) d.theme = normTheme({ ...theme, currency: d.theme.currency }); d.nodes = nodes; }); this.selectedId.set(null); }
 
   /** Value of a style key as seen at `device`, plus whether this device sets it itself. */
   styleAt(n: Node, device: Device, key: keyof Style): { value: unknown; own: boolean } {

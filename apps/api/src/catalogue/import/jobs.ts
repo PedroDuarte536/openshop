@@ -9,6 +9,7 @@ import { audit } from "../../audit.ts";
 import { catalogueChanged } from "../meta.ts";
 import { createAttribute, keyFromLabel, MAX_ATTRIBUTES, optionValue } from "../attributes.ts";
 import { CatalogueError, findOption, isAttrKey, isDeleted, normalizeAttributes, normalizeProductFields, normalizeSku, productType, toCents } from "../model.ts";
+import { addonTargets, addonValuePatch, addonValuesOf, productAddonFields, readAddonCell, type AddonValues } from "../addon-values.ts";
 import { createProduct, loadDefs, restoreProduct, updateProduct, type WriteCtx } from "../service.ts";
 import { transferSku } from "../skus.ts";
 import { byPosition, findDuplicates, GROUP_ID_RE, MAX_DIFFERENTIATORS, type Differentiator } from "../variants.ts";
@@ -93,7 +94,7 @@ export async function createJob(d: ImportDeps, file: { body: Buffer; filename: s
     rows = records.slice(1).filter((r) => r.some((x) => x.trim() !== "")).map((r) => Object.fromEntries(headers.map((h, i) => [h, r[i] ?? ""])));
     if (!rows.length) throw new FileError("The file needs a header line and at least one product.");
     const preset: Preset | null = PRESETS.find((p) => p.detect(headers)) ?? null;
-    const mapping = autoMap(headers, defs, { preset, createProperties: true });
+    const mapping = autoMap(headers, defs, { preset, createProperties: true, addonTargets: await targetsOf(d.db) });
     job = {
       ...base, format: "csv", rowCount: rows.length, columns: headers, csv: { delimiter, decimal: delimiter === ";" ? "," : ".", encoding },
       mapping, newProperties: inferNew(mapping, rows as Record<string, string>[]), preset: preset?.key ?? null, catalogue: null,
@@ -135,10 +136,10 @@ export async function configureJob(d: ImportDeps, id: string, b: { mapping?: Rec
   let mapping = j.mapping;
   if (b.preset !== undefined && j.format === "csv") {
     const preset = PRESETS.find((p) => p.key === b.preset) ?? null;
-    mapping = autoMap(j.columns, defs, { preset, createProperties: true });
+    mapping = autoMap(j.columns, defs, { preset, createProperties: true, addonTargets: await targetsOf(d.db) });
   }
   if (b.mapping) {
-    const problems = checkMapping(b.mapping, j.columns, defs);
+    const problems = checkMapping(b.mapping, j.columns, defs, await targetsOf(d.db));
     if (problems.length) throw new CatalogueError("Please fix the column choices.", 400, "invalid", problems.map((p) => ({ field: p.column, message: p.message })));
     mapping = { ...Object.fromEntries(j.columns.map((c) => [c, "ignore"])), ...b.mapping };
   }
@@ -168,15 +169,17 @@ interface Pending {
 
 type PendingProperty = NonNullable<ImportJob["preview"]>["newProperties"][number];
 
+const targetsOf = async (db: Db) => addonTargets(productAddonFields(await db.addons.find({}))).map((t) => t.value);
+
 /** Everything the preview needs to know about the shop, loaded once (not once per row). */
 async function loadShop(db: Db) {
-  const [products, categories, defs, groups] = await Promise.all([db.products.find({}), db.categories.find({}), db.attributes.find({}), db.variantGroups.find({})]);
+  const [products, categories, defs, groups, addons] = await Promise.all([db.products.find({}), db.categories.find({}), db.attributes.find({}), db.variantGroups.find({}), db.addons.find({}, { sort: { id: 1 } })]);
   const bySku = new Map<string, Product>();
   for (const p of products) if (p.sku) bySku.set(normalizeSku(p.sku), p);
   return {
     products, byId: new Map(products.map((p) => [p.id, p])), bySku,
     catBySlug: new Map(categories.map((c) => [c.slug, c])), catByName: new Map(categories.map((c) => [c.name.trim().toLowerCase(), c])),
-    defs: new Map(defs.map((x) => [x.key, x])), groups: new Map(groups.map((g) => [g.id, g])),
+    defs: new Map(defs.map((x) => [x.key, x])), groups: new Map(groups.map((g) => [g.id, g])), addons: productAddonFields(addons),
   };
 }
 type Shop = Awaited<ReturnType<typeof loadShop>>;
@@ -409,6 +412,20 @@ function buildPlan(c: BuildCtx): void {
     Object.assign(merged, r.attrs);
     set.attributes = merged;
   }
+  // Values of addons: only those that change. What an addon that isn't installed once kept can't be brought back.
+  const given: AddonValues = {}, addonDiff: Record<string, [unknown, unknown]> = {};
+  for (const t of addonTargets(shop.addons)) {
+    const text = input.addonCells?.[t.value], json = input.addonValues?.[t.addon] as Record<string, unknown> | undefined;
+    const v = text !== undefined ? readAddonCell(t.field, text, c.j.csv?.decimal ?? ".") : json && typeof json === "object" && Object.hasOwn(json, t.field.key) ? json[t.field.key] : undefined;
+    if (v === undefined) continue;
+    const { errors: bad } = addonValuePatch(shop.addons, { [t.addon]: { [t.field.key]: v } }, true), before = target ? addonValuesOf(shop.addons, target)[t.addon]?.[t.field.key] ?? null : null;
+    for (const e of bad) errors.push({ column: t.value, message: e.message });
+    if (JSON.stringify(blankToNull(v)) === JSON.stringify(blankToNull(before))) continue;
+    (given[t.addon] ??= {})[t.field.key] = v;
+    addonDiff[t.label] = [before, v];
+  }
+  if (Object.keys(given).length) set.addonValues = given;
+  for (const a of Object.keys(input.addonValues ?? {})) if (!shop.addons.some((x) => x.addon === a)) { const w = `the file has values of the addon ${a.slice(0, 80)}, which isn't installed: left out`; c.warn(w); plan.warnings!.push(w); }
   // Bundles: references are resolved after every row is known (a bundle may contain products created by the same file).
   if (input.bundle) {
     if (type !== "bundle") errors.push({ column: "bundle_components", message: "only bundles have products (set type to bundle)" });
@@ -434,7 +451,7 @@ function buildPlan(c: BuildCtx): void {
   }
 
   // Domain checks with the same validator as the API (images are checked separately: they may be server paths).
-  const forCheck = { ...set, images: undefined, category: undefined, attributes: undefined, bundle: undefined } as Record<string, unknown>;
+  const forCheck = { ...set, images: undefined, category: undefined, attributes: undefined, bundle: undefined, addonValues: undefined } as Record<string, unknown>;
   if (creating && type === "bundle" && forCheck.price === undefined) forCheck.price = 0;
   try { normalizeProductFields(forCheck, { create: creating }); }
   catch (e) {
@@ -462,7 +479,7 @@ function buildPlan(c: BuildCtx): void {
   const diff: Record<string, [unknown, unknown]> = {};
   const cur = target as unknown as Record<string, unknown>;
   for (const [k, v] of Object.entries(set)) {
-    if (k === "bundle" || k === "type" && v === productType(target)) continue;
+    if (k === "bundle" || k === "addonValues" || k === "type" && v === productType(target)) continue;
     if (JSON.stringify(blankToNull(cur[k])) !== JSON.stringify(blankToNull(v))) diff[k] = [cur[k] ?? null, v];
   }
   if (set.bundle) diff.bundle = [target.bundle ?? null, "(updated)"];
@@ -476,6 +493,7 @@ function buildPlan(c: BuildCtx): void {
   plan.diff = diff;
   plan.set = Object.fromEntries(setKeys.map((k) => [k, set[k]]));
   if (set.category !== undefined) plan.set.category = set.category;
+  if (set.addonValues) { plan.set.addonValues = set.addonValues; setKeys.push("addonValues"); Object.assign(diff, addonDiff); }
   plan.baseVersion = target.version ?? null;
   if ("stock" in plan.set) plan.baseStock = target.stock;
   plan.action = setKeys.length || plan.variant?.changed || plan.deletedMatch ? "update" : "unchanged";
@@ -696,7 +714,7 @@ async function apply(d: ImportDeps, j: ImportJob): Promise<void> {
   const tick = async () => {
     if (++processed % BATCH === 0) {
       await db.importJobs.update(j.id, { progress: { done: processed, total: rows.length }, updatedAt: iso(d) });
-      await catalogueChanged(db, { rerender: false });
+      await catalogueChanged(db);
       await yieldLoop();
     }
   };
@@ -731,14 +749,14 @@ async function apply(d: ImportDeps, j: ImportJob): Promise<void> {
           if (old?.sku && normalizeSku(old.sku) === normalizeSku(String(set.sku))) {
             const newId = randomUUID();
             if (!(await transferSku(db, old.sku, old.id, newId))) throw new CatalogueError("The SKU changed at the same time.", 409, "version_conflict");
-            try { await createProduct(ctx, set as never, { batch: true, id: newId }); }
+            try { await createProduct(ctx, set as never, { batch: true, allAddonValues: true, id: newId }); }
             catch (e) { await transferSku(db, old.sku, newId, old.id); throw e; }
             await db.products.updateWhere(old.id, {}, { set: { sku: null, formerSku: old.sku }, inc: { version: 1 } });
             await audit(db, d.user, "move-sku", "product", old.id, { sku: old.sku }, { sku: null, formerSku: old.sku, movedTo: newId, importJobId: j.id });
             pid = newId;
-          } else pid = (await createProduct(ctx, set as never, { batch: true })).id;
+          } else pid = (await createProduct(ctx, set as never, { batch: true, allAddonValues: true })).id;
         } else {
-          try { pid = (await createProduct(ctx, set as never, { batch: true, ...(plan.newId ? { id: plan.newId } : {}) })).id; }
+          try { pid = (await createProduct(ctx, set as never, { batch: true, allAddonValues: true, ...(plan.newId ? { id: plan.newId } : {}) })).id; }
           catch (e) { if (e instanceof DuplicateKeyError && plan.newId && (await db.products.get(plan.newId))) throw new CatalogueError("a product with this id was added since your preview", 409, "id_taken"); throw e; }
         }
         if (plan.createDeleted) toDelete.push(pid);
@@ -749,7 +767,7 @@ async function apply(d: ImportDeps, j: ImportJob): Promise<void> {
         const { stock, ...rest } = set;
         const input = { ...rest, ...(stock !== undefined ? { stock } : {}) } as Record<string, unknown>;
         if (Object.keys(input).length) {
-          await updateProduct(ctx, pid, input as never, { batch: true, version: plan.deletedMatch?.decision === "restore" ? undefined : plan.baseVersion ?? 0, ...(stock !== undefined && plan.baseStock !== undefined ? { guard: { stock: plan.baseStock } } : {}) });
+          await updateProduct(ctx, pid, input as never, { batch: true, allAddonValues: true, version: plan.deletedMatch?.decision === "restore" ? undefined : plan.baseVersion ?? 0, ...(stock !== undefined && plan.baseStock !== undefined ? { guard: { stock: plan.baseStock } } : {}) });
           result.updated++;
         } else if (variant?.changed) groupOnly = true; // counted when its group changes (step 3)
         else result.unchanged++;

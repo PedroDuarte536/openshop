@@ -115,7 +115,7 @@ a conditional update. Groups and members use `version` checks, and memberships h
 | R8 | No idle timeout: a token lasts 8 h unless revoked. | **Future work**, together with the cookie session (FW5). |
 | R9 | Third-party dependency advisories could not be checked here (`npm audit` is blocked in this environment). Versions: fastify 5.12.8, ajv 8.20.0, mongodb 6.22.0, secure-json-parse 4.1.1. | **Out of scope** (owner decision). |
 | R10 | The history log (`audit_log`) keeps personal data forever. | **Future work** (FW16): retention or anonymisation. |
-| R11 | The MongoDB adapter was only tested against an in-memory stand-in. | **Future work** (FW17): run the tests with `MONGO_URL` before using MongoDB in production. |
+| R11 | The MongoDB adapter was only tested against a stand-in (since step 9 of the addons: one that speaks MongoDB's protocol, with the real driver). | **Future work** (FW17): run the tests with `MONGO_URL` before using MongoDB in production. |
 
 ## 6. Re-running the checks
 ```bash

@@ -2,10 +2,11 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { ApiService, Customer } from '../api.service';
+import { AddonButtons, AddonFilters, addonColumns, matchesFilters, type AddonFilterValues } from '../addons/lists';
 
 @Component({
   selector: 'app-customers',
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, AddonButtons, AddonFilters],
   template: `
     <header class="page-h">
       <div><h1>Customers</h1><p>Everyone who ordered, and the customers you invited to an account</p></div>
@@ -28,17 +29,27 @@ import { ApiService, Customer } from '../api.service';
       <select class="inp" [ngModel]="acc()" (ngModelChange)="acc.set($event)" aria-label="Filter by account">
         <option value="">All customers</option><option value="yes">With an account</option><option value="no">Without an account</option>
       </select>
+      <app-addon-filters on="customer" [values]="filters()" (change)="filter($event)" />
     </div>
+    @if (chosen().length) {
+      <div class="bulkbar" role="region" aria-label="Selected customers"><b>{{ chosen().length }} selected</b>
+        <app-addon-buttons on="customer" [ids]="chosen()" [small]="true" (done)="pressed($event.message)" (failed)="failed.set($event)" />
+        <button class="btn sm ghost" (click)="selected.set(empty)">Clear selection</button></div>
+    }
+    @if (message()) { <p class="ok-msg" role="status">{{ message() }}</p> }
+    @if (failed()) { <p class="err" role="alert">{{ failed() }}</p> }
     <div class="card">
       @if (shown().length) {
         <table class="tbl">
-          <thead><tr><th>Customer</th><th>Account</th><th>Profiles</th><th></th></tr></thead>
+          <thead><tr>@if (hasButtons()) { <th class="w-chk"><input type="checkbox" [checked]="chosen().length === shown().length" (change)="selectAll($any($event.target).checked)" aria-label="Select all customers shown"></th> }<th>Customer</th><th>Account</th><th>Profiles</th>@for (c of columns(); track c.id) { <th [title]="'From the addon ' + c.name">{{ c.title }}</th> }<th></th></tr></thead>
           <tbody>
             @for (c of shown(); track c.id) {
               <tr>
+                @if (hasButtons()) { <td class="w-chk"><input type="checkbox" [checked]="selected().has(c.id)" (change)="select(c.id, $any($event.target).checked)" [attr.aria-label]="'Select ' + c.name"></td> }
                 <td><a class="cell-main link" [routerLink]="['/customers', c.id]">{{ c.name }}</a><div class="cell-sub">{{ c.email }}</div></td>
                 <td><span class="pill" [class.ok]="c.activated">{{ c.activated ? 'Active' : 'No account' }}</span></td>
                 <td>@for (p of c.profiles ?? []; track p.id) { <span class="tag">{{ p.name }}</span> } @empty { <span class="cell-sub">—</span> }</td>
+                @for (x of columns(); track x.id) { <td>{{ x.text(c) || '—' }}</td> }
                 <td><div class="acts"><a class="btn sm" [routerLink]="['/customers', c.id]">Open</a></div></td>
               </tr>
             }
@@ -55,9 +66,19 @@ export class Customers {
   email = ''; name = ''; address = '';
   shown = computed(() => {
     const q = this.q().trim().toLowerCase(), a = this.acc();
-    return this.items().filter((c) => (!q || c.name.toLowerCase().includes(q) || c.email.includes(q)) && (!a || (a === 'yes') === c.activated));
+    return this.items().filter((c) => (!q || c.name.toLowerCase().includes(q) || c.email.includes(q)) && (!a || (a === 'yes') === c.activated) && matchesFilters(c.addonValues, this.filters()));
   });
-  constructor() { this.api.customers().subscribe((c) => this.items.set(c)); }
+  // What addons add, as in the list of orders.
+  columns = addonColumns(this.api, 'customer'); filters = signal<AddonFilterValues>({}); message = signal(''); failed = signal('');
+  hasButtons = computed(() => this.api.addonButtons().some((b) => b.on === 'customer'));
+  readonly empty: ReadonlySet<string> = new Set(); selected = signal(this.empty);
+  chosen = computed(() => this.shown().filter((c) => this.selected().has(c.id)).map((c) => c.id));
+  filter(f: { id: string; value: string }) { const { [f.id]: _old, ...rest } = this.filters(); this.filters.set(f.value ? { ...rest, [f.id]: f.value } : rest); }
+  select(id: string, on: boolean) { this.selected.update((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; }); }
+  selectAll(on: boolean) { this.selected.set(on ? new Set(this.shown().map((c) => c.id)) : this.empty); }
+  pressed(message: string) { this.failed.set(''); this.message.set(message); this.selected.set(this.empty); this.load(); }
+  constructor() { this.load(); }
+  private load() { this.api.customers().subscribe((c) => this.items.set(c)); }
   create() {
     this.error.set('');
     this.api.createCustomer({ email: this.email, name: this.name, address: this.address }).subscribe({

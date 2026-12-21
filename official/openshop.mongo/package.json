@@ -1,0 +1,15 @@
+{
+  "name": "@openshop/db-mongo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./store": "./store.ts"
+  },
+  "dependencies": {
+    "@openshop/db": "*",
+    "mongodb": "^6.22.0"
+  },
+  "license": "MIT"
+}

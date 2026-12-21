@@ -6,22 +6,33 @@ describe('Pages page', () => {
   it('opens the creator when there are no own pages yet, and creates one from a template', async () => {
     const m = await mount(Pages);
     const nav = vi.spyOn(m.router, 'navigate').mockResolvedValue(true);
-    await m.reply('GET', '/api/pages', [sys('product'), sys('category'), sys('search')]);
-    for (const k of ['product', 'category', 'search']) await m.reply('GET', `/api/pages/s-${k}`, { ...sys(k), theme: {}, nodes: [] });
-    expect(m.all('.pcard').length).toBe(3);
+    const keys = ['header', 'footer', 'product', 'category', 'search'];
+    await m.reply('GET', '/api/pages', keys.map(sys));
+    await m.reply('GET', '/api/look', { name: 'Maison Dune', currency: '€', theme: {} });
+    for (const k of keys) await m.reply('GET', `/api/pages/s-${k}`, { ...sys(k), theme: null, nodes: [] });
+    expect(m.all('.pcard').length).toBe(5);
     expect(m.text()).toContain('No pages yet');
     expect(m.el.querySelector('.newpage')).not.toBeNull();
     await m.click(m.all('.tcard')[1]);
     await m.type('input[name=title]', 'About Us!');
     expect((m.el.querySelector('input[name=slug]') as HTMLInputElement).value).toBe('about-us');
+    // The first page: its template's colours are for the whole shop unless the owner says otherwise.
+    expect((m.el.querySelector('select[name=look]') as HTMLSelectElement).value).toBe('all');
     await m.click(button(m.el, 'Create and open builder'));
     await m.reply('POST', '/api/pages', {}, 409);
     expect(m.text('[role=alert]')).toBe('That address is already used by another page.');
+    await m.select('select[name=look]', 'page');
     await m.click(button(m.el, 'Create and open builder'));
     await m.reply('POST', '/api/pages', { error: 'invalid' }, 400);
     expect(m.text('[role=alert]')).toBe('invalid');
     await m.click(button(m.el, 'Create and open builder'));
+    const own = await m.reply('POST', '/api/pages', { id: 'own' });
+    expect(own.request.body.theme.primary).toMatch(/^#/);
+    await m.select('select[name=look]', 'all');
+    await m.click(button(m.el, 'Create and open builder'));
     const req = await m.reply('POST', '/api/pages', { id: 'new' });
+    expect(req.request.body.theme).toBeNull();
+    expect((await m.reply('PUT', '/api/look', {})).request.body.theme.primary).toMatch(/^#/);
     expect(req.request.body.slug).toBe('about-us');
     expect(req.request.body.nodes.length).toBeGreaterThan(2);
     expect(nav).toHaveBeenCalledWith(['/pages', 'new']);

@@ -1,0 +1,63 @@
+{
+  "$schema": "../../packages/addons/openshop.addon.schema.json",
+  "manifestVersion": 1,
+  "id": "openshop.delivery",
+  "type": "extension",
+  "name": "Delivery",
+  "description": "Delivery with your own prices: countries, ways to deliver and to pick up, prices by weight, order value or number of items. Customers choose in the checkout, and you pack, label and send from one list.",
+  "version": "1.1.0",
+  "developer": { "name": "OpenShop" },
+  "license": "MIT",
+  "openshop": "^0.2.4",
+  "capabilities": {
+    "data": ["products.read", "carts.read", "orders.read", "orders.write"],
+    "checkout": ["steps", "charges"],
+    "storefront": ["blocks", "actions"],
+    "backoffice": ["screens", "lists"]
+  },
+  "main": "index.js",
+  "events": ["order.placed", "order.status_changed"],
+  "checkout": {
+    "steps": [{ "id": "delivery", "title": "Delivery", "after": "address" }],
+    "charges": [{ "kind": "delivery", "title": "Delivery" }]
+  },
+  "storage": {
+    "collections": {
+      "setup": {},
+      "shipments": { "indexes": [{ "fields": ["orderId"], "unique": true }, { "fields": ["state", "createdAt"] }] }
+    },
+    "fields": {
+      "order": {
+        "shipment": { "type": "string", "title": "Delivery", "oneOf": [{ "const": "open", "title": "To send" }, { "const": "pickup", "title": "To pick up" }, { "const": "sent", "title": "Sent" }, { "const": "collected", "title": "Collected" }, { "const": "cancelled", "title": "Cancelled" }] },
+        "tracking": { "type": "string", "title": "Tracking number", "index": true }
+      },
+      "product": {
+        "weight": { "type": "integer", "title": "Weight (g)", "description": "With packaging.", "minimum": 0, "editable": true },
+        "surcharge": { "type": "number", "title": "Extra delivery cost", "description": "Added for each piece, for bulky or fragile things.", "minimum": 0, "editable": true },
+        "pickupOnly": { "type": "boolean", "title": "Can't be sent, only picked up", "editable": true }
+      }
+    }
+  },
+  "backoffice": {
+    "folder": "ui",
+    "screens": [
+      { "id": "shipments", "title": "Shipments", "file": "ui/shipments.html", "permission": "orders.fulfil", "actions": ["shipments", "send", "collected", "reopen"] },
+      { "id": "setup", "title": "Delivery prices", "file": "ui/setup.html", "permission": "settings.manage", "actions": ["setup", "saveSetup", "tryOut"] }
+    ],
+    "panels": [{ "id": "order", "title": "Delivery", "file": "ui/order.html", "on": "order", "permission": "orders.fulfil", "actions": ["shipment", "send", "collected", "reopen", "createShipment"] }],
+    "cards": [{ "id": "todo", "title": "To send", "file": "ui/todo.html", "permission": "orders.fulfil", "actions": ["todo"] }],
+    "buttons": [
+      { "id": "print", "title": "Print labels", "on": "order", "opens": "shipments", "permission": "orders.fulfil" },
+      { "id": "send-orders", "title": "Mark as sent", "on": "order", "action": "sendOrders", "permission": "orders.fulfil" }
+    ],
+    "lists": { "order": { "columns": ["shipment", "tracking"], "filters": ["shipment"] }, "product": { "columns": ["weight"], "filters": ["pickupOnly"] } }
+  },
+  "storefront": {
+    "blocks": [
+      { "id": "estimate", "title": "Delivery costs", "description": "What delivery of this product costs, by country.", "component": "shop/Estimate.svelte" },
+      { "id": "track", "title": "Where is my order", "description": "On the page of an order: whether it was sent, and its tracking number.", "component": "shop/Track.svelte" }
+    ],
+    "slots": [{ "slot": "product.after-buy", "block": "estimate" }, { "slot": "order.details", "block": "track" }],
+    "actions": ["estimate", "track"]
+  }
+}

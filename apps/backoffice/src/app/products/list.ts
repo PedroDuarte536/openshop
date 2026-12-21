@@ -3,9 +3,11 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ART } from '@openshop/renderer';
 import { ApiService, Category, Facets, Product } from '../api.service';
+import { AddonButtons, AddonFilters, addonColumns } from '../addons/lists';
 import { ProductEditor } from './editor';
 import { VariantDialog } from './variant-dialog';
 import { UI } from '../config';
+import { MoneyPipe, currency, money } from '../money';
 
 const ARTS = Object.values(ART);
 const PER = UI.productPageSize;
@@ -18,7 +20,7 @@ type ListKey = 'status' | 'stock' | 'type' | 'category' | 'missing';
  */
 @Component({
   selector: 'app-products',
-  imports: [FormsModule, RouterLink, ProductEditor, VariantDialog],
+  imports: [MoneyPipe, FormsModule, RouterLink, ProductEditor, VariantDialog, AddonButtons, AddonFilters],
   template: `
     <header class="page-h">
       @if (deletedView()) {
@@ -95,7 +97,8 @@ type ListKey = 'status' | 'stock' | 'type' | 'category' | 'missing';
               @if (a.values.length > 8 && !expanded().has(a.key)) { <button type="button" class="btn sm ghost" (click)="expand(a.key)">Show all {{ a.values.length }}</button> }
             </fieldset>
           }
-          <fieldset><legend>Price (€)</legend>
+          @if (hasAddonFilters()) { <fieldset class="addon-filters"><legend>From addons</legend><app-addon-filters on="product" [values]="params()" (change)="set($event.id, $event.value)" /></fieldset> }
+          <fieldset><legend>Price ({{ cur().trim() }})</legend>
             <div class="range"><input class="inp" type="number" min="0" step="0.01" placeholder="Min" [value]="params()['min'] ?? ''" (change)="set('min', $any($event.target).value)" aria-label="Minimum price">
               <input class="inp" type="number" min="0" step="0.01" placeholder="Max" [value]="params()['max'] ?? ''" (change)="set('max', $any($event.target).value)" aria-label="Maximum price"></div>
           </fieldset>
@@ -106,6 +109,7 @@ type ListKey = 'status' | 'stock' | 'type' | 'category' | 'missing';
         @if (selected().size) {
           <div class="bulkbar" role="region" aria-label="Selected products">
             <b>{{ selected().size }} selected</b>
+            @if (manage) {
             <button class="btn sm" (click)="bulk('show')">Show in shop</button>
             <button class="btn sm" (click)="bulk('hide')">Hide</button>
             <select class="inp sm" [ngModel]="''" (ngModelChange)="moveTo($event)" aria-label="Move to category">
@@ -114,6 +118,8 @@ type ListKey = 'status' | 'stock' | 'type' | 'category' | 'missing';
               @for (c of categories(); track c.id) { <option [value]="c.id">{{ c.name }}</option> }
             </select>
             @if (selected().size >= 2) { <button class="btn sm" (click)="linking.set(true)">Link as variants</button> }
+            }
+            <app-addon-buttons on="product" [ids]="selectedIds()" [small]="true" (done)="pressed($event.message)" (failed)="error.set($event)" />
             <button class="btn sm ghost" (click)="clearSelection()">Clear selection</button>
           </div>
         }
@@ -122,13 +128,13 @@ type ListKey = 'status' | 'stock' | 'type' | 'category' | 'missing';
           @if (items().length) {
             <table class="tbl">
               <thead><tr>
-                @if (manage) { <th class="w-chk"><input type="checkbox" [checked]="allOnPage()" (change)="selectPage($any($event.target).checked)" aria-label="Select all on this page"></th> }
-                <th>Product</th><th class="num">Price</th><th>Stock</th><th>Status</th><th></th>
+                @if (selectable()) { <th class="w-chk"><input type="checkbox" [checked]="allOnPage()" (change)="selectPage($any($event.target).checked)" aria-label="Select all on this page"></th> }
+                <th>Product</th><th class="num">Price</th><th>Stock</th>@for (c of columns(); track c.id) { <th [title]="'From the addon ' + c.name">{{ c.title }}</th> }<th>Status</th><th></th>
               </tr></thead>
               <tbody>
                 @for (p of items(); track p.id) {
                   <tr>
-                    @if (manage) { <td class="w-chk"><input type="checkbox" [checked]="selected().has(p.id)" (change)="select(p.id, $any($event.target).checked)" [attr.aria-label]="'Select ' + p.name"></td> }
+                    @if (selectable()) { <td class="w-chk"><input type="checkbox" [checked]="selected().has(p.id)" (change)="select(p.id, $any($event.target).checked)" [attr.aria-label]="'Select ' + p.name"></td> }
                     <td>
                       <div class="who">
                         @if (p.images?.[0]) { <img class="thumb" [src]="p.images![0]" alt=""> } @else { <span class="thumb" [style.background]="art(p)"></span> }
@@ -142,8 +148,8 @@ type ListKey = 'status' | 'stock' | 'type' | 'category' | 'missing';
                         </div>
                       </div>
                     </td>
-                    <td class="num cell-main">€{{ p.price.toFixed(2) }}
-                      @if (p.type === 'bundle' && p.extras?.componentsTotal) { <div class="cell-sub">{{ p.bundle?.priceMode === 'sum' ? 'sum of products' : pct(p) + '% of €' + p.extras!.componentsTotal!.toFixed(2) }}</div> }
+                    <td class="num cell-main">{{ p.price | money }}
+                      @if (p.type === 'bundle' && p.extras?.componentsTotal) { <div class="cell-sub">{{ p.bundle?.priceMode === 'sum' ? 'sum of products' : pct(p) + '% of ' + money(p.extras!.componentsTotal!) }}</div> }
                     </td>
                     <td>
                       @let n = p.extras?.available ?? p.stock;
@@ -156,6 +162,7 @@ type ListKey = 'status' | 'stock' | 'type' | 'category' | 'missing';
                       }
                       @if (p.type === 'bundle' && p.extras?.limitedBy) { <div class="cell-sub">limited by {{ p.extras!.limitedBy!.name }}</div> }
                     </td>
+                    @for (c of columns(); track c.id) { <td>{{ c.text(p) || '—' }}</td> }
                     <td>@if (p.deletedAt) { <span class="pill bad">Deleted</span> } @else { <span class="pill" [class.ok]="p.active">{{ p.active ? 'Visible' : 'Hidden' }}</span> }</td>
                     <td><div class="acts">
                       @if (manage) {
@@ -205,6 +212,7 @@ type ListKey = 'status' | 'stock' | 'type' | 'category' | 'missing';
     }`,
 })
 export class Products {
+  cur = currency; money = money;
   private api = inject(ApiService);
   /** Full editing, or only stock levels (e.g. fulfilment staff). */
   manage = this.api.can('catalog.manage');
@@ -225,6 +233,10 @@ export class Products {
   editorOpen = signal(false); editing = signal<string | null>(null);
   linking = signal(false);
   selectedIds = computed(() => [...this.selected()]);
+  // What addons add: columns, filters, and buttons for selected products.
+  columns = addonColumns(this.api, 'product'); hasAddonFilters = computed(() => this.api.addonLists().some((l) => l.on === 'product' && l.filters.length));
+  selectable = computed(() => this.manage || this.api.addonButtons().some((b) => b.on === 'product'));
+  pressed(message: string) { this.message.set(message); this.selected.set(new Set()); this.reload(); }
   sort = computed(() => this.params()['sort'] ?? (this.q() ? 'relevance' : 'name'));
   page = computed(() => Math.max(1, Number(this.params()['page']) || 1));
   deletedView = computed(() => this.params()['status'] === 'deleted');

@@ -8,8 +8,9 @@ import { join } from "node:path";
 
 /** Starts `node src/main.ts` with the given environment; resolves once /health answers. */
 async function start(env: Record<string, string>) {
-  const port = 20000 + Math.floor(Math.random() * 20000);
-  const child = spawn(process.execPath, ["src/main.ts"], { cwd: new URL("..", import.meta.url).pathname, env: { ...process.env, PORT: String(port), ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  // Below the ports the system hands out by itself.
+  const port = 20000 + Math.floor(Math.random() * 12000);
+  const child = spawn(process.execPath, ["src/main.ts"], { cwd: new URL("..", import.meta.url).pathname, env: { ...process.env, POSTGRES_URL: "", MONGO_URL: "", PORT: String(port), SITE_DIR: join(tmpdir(), "openshop-site-main"), ...env }, stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   child.stdout.on("data", (d) => { out += d; });
   child.stderr.on("data", (d) => { out += d; });
@@ -32,8 +33,13 @@ test("main.ts: first run without a password creates an admin once; SIGTERM shuts
     assert.match(s.output(), /AUTH_SECRET not set/);
     const pw = /created admin owner@x\.io with password (\S+)/.exec(s.output())?.[1];
     assert.ok(pw, "a first-run admin password is printed once");
-    assert.equal((await s.login("owner@x.io", pw!)).status, 200);
-    assert.equal((await fetch(`${s.url}/shop`)).status, 200);
+    const signedIn = await s.login("owner@x.io", pw!);
+    assert.equal(signedIn.status, 200, await signedIn.text());
+    // The shop's pages are compiled and published in the background; until then visitors are asked to wait.
+    let shop = await fetch(`${s.url}/shop`);
+    for (let i = 0; i < 600 && shop.status === 503; i++) { assert.match(await shop.text(), /being prepared/); await new Promise((r) => setTimeout(r, 100)); shop = await fetch(`${s.url}/shop`); }
+    assert.equal(shop.status, 200);
+    assert.match(await shop.text(), /No products to show yet/);
   } finally { assert.equal(await s.stop(), 0, "graceful shutdown exits with 0"); }
 });
 

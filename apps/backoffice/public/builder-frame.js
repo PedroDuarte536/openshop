@@ -2,7 +2,7 @@
    exact HTML the renderer produces. Talks to the Angular host through window.parent.osBuilderHost. */
 (() => {
   const host = () => window.parent && window.parent.osBuilderHost;
-  const NAMES = { section: 'Section', column: 'Column', heading: 'Heading', text: 'Text', image: 'Image', button: 'Button', spacer: 'Spacer', divider: 'Divider', iconBox: 'Icon box', stat: 'Stat', testimonial: 'Testimonial', faq: 'FAQ', gallery: 'Gallery', productGrid: 'Products', productTitle: 'Product name', productPrice: 'Price', productDescription: 'Description', productGallery: 'Product photos', addToCart: 'Add to cart', searchBox: 'Search box', dynamicTitle: 'Page title', categoryNav: 'Categories', productOffers: 'Offers' };
+  const NAMES = { section: 'Section', addonBlock: 'From an addon', column: 'Column', heading: 'Heading', text: 'Text', image: 'Image', button: 'Button', spacer: 'Spacer', divider: 'Divider', iconBox: 'Icon box', stat: 'Stat', testimonial: 'Testimonial', faq: 'FAQ', gallery: 'Gallery', productGrid: 'Products', productTitle: 'Product name', productPrice: 'Price', productDescription: 'Description', productGallery: 'Product photos', addToCart: 'Add to cart', searchBox: 'Search box', dynamicTitle: 'Page title', categoryNav: 'Categories', productOffers: 'Offers', searchFilters: 'Filters', resultsBar: 'Results bar', productSpecs: 'Product details', bundleContents: 'Bundle contents', productBundles: 'In bundles', productVariants: 'Variants', shopName: 'Logo', cartLink: 'Cart link' };
   const ICON = {
     grip: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.8"/><circle cx="15" cy="6" r="1.8"/><circle cx="9" cy="12" r="1.8"/><circle cx="15" cy="12" r="1.8"/><circle cx="9" cy="18" r="1.8"/><circle cx="15" cy="18" r="1.8"/></svg>',
     up: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg>',
@@ -15,6 +15,7 @@
   const style = document.createElement('style');
   style.textContent = `
     html.os-edit, html.os-edit body{cursor:default}
+    html.os-edit #os-top,html.os-edit #os-bottom{opacity:.55}
     #os-ov{position:absolute;left:0;top:0;width:0;height:0;z-index:2147483000;pointer-events:none;font:600 11px/1 'Figtree',system-ui,sans-serif}
     .os-box{position:absolute;pointer-events:none;border-radius:3px;transition:left .12s,top .12s,width .12s,height .12s}
     .os-hover{outline:1.5px solid rgba(43,75,255,.6);background:rgba(43,75,255,.045)}

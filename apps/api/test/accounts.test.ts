@@ -3,14 +3,15 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SqliteDataStore } from "@openshop/db";
+import { memoryStore } from "./store.ts";
 import { buildApp } from "../src/app.ts";
 import { ensureAdmin, signToken } from "../src/auth.ts";
 import { openDb } from "../src/types.ts";
+import { HOME, linkApi, visitor } from "./shop-helpers.ts";
 
 const SECRET = "test-secret";
 async function make() {
-  const store = new SqliteDataStore(":memory:");
+  const store = memoryStore();
   await ensureAdmin(openDb(store), "admin@test.io", "pw-123456");
   const app = buildApp(store, { authSecret: SECRET, uploadDir: mkdtempSync(join(tmpdir(), "up-")), shopUrl: "https://shop.example" });
   const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "admin@test.io", password: "pw-123456" } });
@@ -27,7 +28,8 @@ async function make() {
   return { app, db, api, product, offer };
 }
 type Ctx = Awaited<ReturnType<typeof make>>;
-const form = (o: Record<string, string>, cookie?: string) => ({ payload: new URLSearchParams(o).toString(), headers: { "content-type": "application/x-www-form-urlencoded", ...(cookie ? { cookie } : {}) } });
+/** Who the shop says is signed in; null for nobody. */
+const signedIn = async (c: Ctx, cookie: string) => { const r = await c.app.inject({ url: "/api/shop/account", headers: { cookie } }); return r.statusCode === 401 ? null : r.json().customer.name; };
 const cookieOf = (r: { headers: Record<string, unknown> }, name: string) => {
   const all = ([] as string[]).concat(r.headers["set-cookie"] as string | string[] ?? []);
   const c = all.find((x) => x.startsWith(`${name}=`));
@@ -37,17 +39,14 @@ const cookieOf = (r: { headers: Record<string, unknown> }, name: string) => {
 async function customerWithAccount(c: Ctx, email: string, name = "Ann", password = "correct horse battery") {
   const cust = (await c.api("POST", "/api/customers", { email, name, address: "1 Road" })).json();
   const link = (await c.api("POST", `/api/customers/${cust.id}/links`, { purpose: "activate" })).json();
-  const set = await c.app.inject({ method: "POST", url: link.path, ...form({ password, confirm: password }) });
-  assert.equal(set.statusCode, 303, set.body);
+  const set = await c.app.inject({ method: "POST", url: linkApi(link.path), payload: { password } });
+  assert.equal(set.statusCode, 200, set.body);
   return { customer: cust, session: cookieOf(set, "cs"), link };
 }
-async function addToCart(c: Ctx, items: [string, number][], cookie = "") {
-  let cart = "";
-  for (const [productId, qty] of items) {
-    const r = await c.app.inject({ method: "POST", url: "/shop/cart/add", ...form({ productId, qty: String(qty) }, [cookie, cart].filter(Boolean).join("; ") || undefined) });
-    cart = cookieOf(r, "cart") || cart;
-  }
-  return [cookie, cart].filter(Boolean).join("; ");
+async function addToCart(c: Ctx, items: [string, number][], session = "") {
+  const v = visitor(c.app, session);
+  for (const [productId, qty] of items) await v.add(productId, qty);
+  return v.cookie();
 }
 
 test("accounts are created by the owner; one-time links set the password and sign the customer in", async () => {
@@ -73,17 +72,19 @@ test("accounts are created by the owner; one-time links set the password and sig
   assert.match(pageRes.body, /Set your password/);
   assert.equal(pageRes.headers["referrer-policy"], "no-referrer");
   assert.equal(pageRes.headers["cache-control"], "private, no-store");
-  assert.equal((await c.app.inject({ method: "POST", url: link.path, ...form({ password: "short", confirm: "short" }) })).statusCode, 400);
-  assert.equal((await c.app.inject({ method: "POST", url: link.path, ...form({ password: "long enough 1", confirm: "different 12" }) })).statusCode, 400);
-  assert.equal((await c.app.inject({ method: "GET", url: link.path.replace("activate", "reset") })).statusCode, 410, "a link only works for its purpose");
-  const set = await c.app.inject({ method: "POST", url: link.path, ...form({ password: "long enough 1", confirm: "long enough 1" }) });
-  assert.equal(set.statusCode, 303);
+  const api = linkApi(link.path), use = (password: string) => c.app.inject({ method: "POST", url: api, payload: { password } });
+  const shown = await c.app.inject({ url: api });
+  assert.equal(shown.json().email, "ann@x.io");
+  assert.equal(shown.headers["cache-control"], "private, no-store");
+  assert.equal((await use("short")).statusCode, 400);
+  assert.equal((await c.app.inject({ method: "GET", url: api.replace("activate", "reset") })).statusCode, 410, "a link only works for its purpose");
+  const set = await use("long enough 1");
+  assert.equal(set.statusCode, 200);
   const session = String(([] as string[]).concat(set.headers["set-cookie"] as string)[0]);
   assert.match(session, /^cs=[^;]+; HttpOnly; Secure; SameSite=Lax; Path=\/; Max-Age=2592000$/);
-  assert.equal((await c.app.inject({ method: "GET", url: link.path })).statusCode, 410, "single use");
-  assert.equal((await c.app.inject({ method: "POST", url: link.path, ...form({ password: "another one 12", confirm: "another one 12" }) })).statusCode, 410);
-  const account = await c.app.inject({ method: "GET", url: "/shop/account", headers: { cookie: session.split(";")[0] } });
-  assert.match(account.body, /Hello, Ann/);
+  assert.equal((await c.app.inject({ method: "GET", url: api })).statusCode, 410, "single use");
+  assert.equal((await use("another one 12")).statusCode, 410);
+  assert.equal(await signedIn(c, session.split(";")[0]), "Ann");
   assert.equal((await c.api("GET", `/api/customers/${cust.json().id}`)).json().activated, true);
 });
 
@@ -92,28 +93,29 @@ test("expired links, a new link revokes the old one, and tokens are opaque", asy
   const cust = (await c.api("POST", "/api/customers", { email: "bo@x.io", name: "Bo" })).json();
   const first = (await c.api("POST", `/api/customers/${cust.id}/links`, { purpose: "activate" })).json();
   const second = (await c.api("POST", `/api/customers/${cust.id}/links`, { purpose: "activate" })).json();
-  assert.equal((await c.app.inject({ method: "GET", url: first.path })).statusCode, 410);
-  assert.equal((await c.app.inject({ method: "GET", url: second.path })).statusCode, 200);
+  assert.equal((await c.app.inject({ method: "GET", url: linkApi(first.path) })).statusCode, 410);
+  assert.equal((await c.app.inject({ method: "GET", url: linkApi(second.path) })).statusCode, 200);
   const [l] = await c.db.accountLinks.find({ usedAt: null });
   await c.db.accountLinks.update(l.id, { expiresAt: new Date(Date.now() - 1000).toISOString() });
-  assert.equal((await c.app.inject({ method: "GET", url: second.path })).statusCode, 410);
-  assert.equal((await c.app.inject({ method: "GET", url: "/shop/account/activate/short" })).statusCode, 410);
+  assert.equal((await c.app.inject({ method: "GET", url: linkApi(second.path) })).statusCode, 410);
+  assert.equal((await c.app.inject({ method: "GET", url: "/api/shop/account/links/activate/short" })).statusCode, 410);
+  assert.equal((await c.app.inject({ method: "GET", url: "/api/shop/account/links/other/whatever-token-value-here" })).statusCode, 410);
   assert.equal((await c.app.inject({ method: "GET", url: "/shop/account/other/whatever-token-value-here" })).statusCode, 404);
 });
 
 test("sign in, throttling, sign out everywhere, and reset links", async () => {
   const c = await make();
   const { customer, session } = await customerWithAccount(c, "cy@x.io", "Cy", "first password!");
-  const login = (email: string, password: string, next?: string) => c.app.inject({ method: "POST", url: "/shop/account/login", ...form({ email, password, ...(next ? { next } : {}) }) });
-  const ok = await login("CY@x.io", "first password!", "/shop/cart");
-  assert.equal(ok.statusCode, 303);
-  assert.equal(ok.headers.location, "/shop/cart");
-  assert.equal((await login("cy@x.io", "first password!", "https://evil.example/")).headers.location, "/shop/account", "next can only be a shop path");
+  const login = (email: string, password: string) => c.app.inject({ method: "POST", url: "/api/shop/account/login", payload: { email, password } });
+  const ok = await login("CY@x.io", "first password!");
+  assert.deepEqual([ok.statusCode, ok.json()], [200, { name: "Cy", email: "cy@x.io" }]);
+  const asForm = await c.app.inject({ method: "POST", url: "/api/shop/account/login", payload: "email=cy%40x.io&password=first", headers: { "content-type": "application/x-www-form-urlencoded" } });
+  assert.equal(asForm.statusCode, 415, "only JSON, which other sites can't send for a visitor");
   const wrong = await login("cy@x.io", "nope");
   const unknown = await login("nobody@x.io", "nope");
   assert.equal(wrong.statusCode, 401);
   assert.equal(unknown.statusCode, 401);
-  assert.equal((wrong.body.match(/<p class="os-msg os-msg--bad"[^<]*<\/p>/) ?? [])[0], (unknown.body.match(/<p class="os-msg os-msg--bad"[^<]*<\/p>/) ?? [])[0], "same answer for wrong password and unknown email");
+  assert.equal(wrong.body, unknown.body, "same answer for wrong password and unknown email");
   // an invited customer who never set a password can't sign in
   await c.api("POST", "/api/customers", { email: "pending@x.io", name: "P" });
   assert.equal((await login("pending@x.io", "")).statusCode, 401);
@@ -123,22 +125,22 @@ test("sign in, throttling, sign out everywhere, and reset links", async () => {
 
   // sign out everywhere ends every session
   const s2 = cookieOf(ok, "cs");
-  assert.match((await c.app.inject({ method: "GET", url: "/shop/account", headers: { cookie: session } })).body, /Hello, Cy/);
-  await c.app.inject({ method: "POST", url: "/shop/account/logout-everywhere", headers: { cookie: s2 } });
-  assert.match((await c.app.inject({ method: "GET", url: "/shop/account", headers: { cookie: session } })).body, /Sign in/);
+  assert.equal(await signedIn(c, session), "Cy");
+  await c.app.inject({ method: "POST", url: "/api/shop/account/logout", headers: { cookie: s2 }, payload: { everywhere: true } });
+  assert.equal(await signedIn(c, session), null);
   // owner-side "sign out" and reset link
   const reset = (await c.api("POST", `/api/customers/${customer.id}/links`, { purpose: "reset" })).json();
   assert.match(reset.path, /^\/shop\/account\/reset\//);
-  const r = await c.app.inject({ method: "POST", url: reset.path, ...form({ password: "second password", confirm: "second password" }) });
-  assert.equal(r.statusCode, 303);
+  const r = await c.app.inject({ method: "POST", url: linkApi(reset.path), payload: { password: "second password" } });
+  assert.equal(r.statusCode, 200);
   const fresh = cookieOf(r, "cs");
-  assert.match((await c.app.inject({ method: "GET", url: "/shop/account", headers: { cookie: fresh } })).body, /Hello, Cy/);
+  assert.equal(await signedIn(c, fresh), "Cy");
   await c.api("POST", `/api/customers/${customer.id}/sign-out`);
-  assert.match((await c.app.inject({ method: "GET", url: "/shop/account", headers: { cookie: fresh } })).body, /Sign in/);
+  assert.equal(await signedIn(c, fresh), null);
   // a forged or admin token is not a customer session
   const admin = (await c.db.users.find({}))[0];
-  assert.match((await c.app.inject({ method: "GET", url: "/shop/account", headers: { cookie: `cs=${signToken(admin.id, SECRET)}` } })).body, /Sign in/);
-  assert.match((await c.app.inject({ method: "GET", url: "/shop/account", headers: { cookie: `cs=${signToken(customer.id, "other-secret", 3600, "customer", { sv: 3 })}` } })).body, /Sign in/);
+  assert.equal(await signedIn(c, `cs=${signToken(admin.id, SECRET)}`), null);
+  assert.equal(await signedIn(c, `cs=${signToken(customer.id, "other-secret", 3600, "customer", { sv: 3 })}`), null);
 });
 
 test("client prices: only the signed-in customer gets them, never a guest typing their email", async () => {
@@ -156,17 +158,22 @@ test("client prices: only the signed-in customer gets them, never a guest typing
   const guest = await c.app.inject({ method: "POST", url: "/api/shop/orders", payload: { items: [{ productId: bowl.id, qty: 1 }], customer: { name: "Impostor", email: "vip@x.io", address: "x" } } });
   assert.equal(guest.json().total, 40);
   // signed-in checkout: the account's email and customer id, whatever the form says
-  const cart = await addToCart(c, [[bowl.id, 1]], session);
-  const quote = (await c.app.inject({ method: "GET", url: "/api/shop/cart", headers: { cookie: cart } })).json();
+  const v = visitor(c.app, session);
+  await v.add(bowl.id);
+  const quote = await v.cart();
   assert.equal(quote.totalCents, 3000);
   assert.deepEqual(quote.account, { name: "Vip", email: "vip@x.io" });
   assert.equal(quote.pending, false, "signed in: per-customer checks are known up front");
-  const cartPage = await c.app.inject({ method: "GET", url: "/shop/cart", headers: { cookie: cart } });
-  assert.match(cartPage.body, /Signed in as <b>Vip<\/b>/);
-  assert.match(cartPage.body, /value="vip@x.io" readonly/);
-  assert.equal(cartPage.headers["cache-control"], "private, no-store");
-  const co = await c.app.inject({ method: "POST", url: "/shop/checkout", ...form({ name: "Vip", email: "someone-else@x.io", address: "2 Road", quote: quote.quote }, cart) });
-  assert.equal(co.statusCode, 303, co.body);
+  const asked = (await v.checkout()).steps;
+  assert.deepEqual(asked[0].fields.map((f: { key: string }) => f.key), ["name", "phone"], "the email is the account's and isn't asked");
+  assert.deepEqual(asked[0].values, { name: "Vip" });
+  assert.equal((await v.call("PUT", "/api/shop/checkout/steps/contact", { values: { name: "Vip", email: "someone-else@x.io" } })).statusCode, 422);
+  const id = await v.buy();
+  assert.equal((await v.ok("GET", "/api/shop/account")).orders[0].id, id);
+  // Next time the address is filled in, but nothing counts as answered before the customer has seen it.
+  await v.add(bowl.id);
+  const again = (await v.checkout()).steps[1];
+  assert.deepEqual([again.values, again.done], [HOME, false]);
   const [o] = (await c.api("GET", "/api/orders")).json().filter((x: { total: number }) => x.total === 30);
   assert.equal(o.customer.email, "vip@x.io");
   assert.equal(o.customerId, customer.id);
@@ -238,13 +245,13 @@ test("personal codes: only their owner can use them; they show in the cart and u
   assert.deepEqual(applied.scenarios.map((s: { key: string; totalCents: number; best: boolean }) => [s.key, s.totalCents, s.best]), [["automatic", 4750, false], ["code", 4200, true]]);
   assert.deepEqual(applied.personalCodes, [], "an applied code isn't offered again");
 
-  const offers = await c.app.inject({ method: "GET", url: "/api/shop/account/offers", headers: { cookie: session } });
+  const offers = await c.app.inject({ method: "GET", url: "/api/shop/account", headers: { cookie: session } });
   assert.equal(offers.headers["cache-control"], "private, no-store");
   const o = offers.json();
   assert.deepEqual(o.customer, { name: "Sofia", email: "sofia@x.io" });
   assert.deepEqual(o.offers.map((x: { label: string; source: string; remaining: { amountCents: number } }) => [x.label, x.source, x.remaining.amountCents]), [["Members 5%", "members", 1000]]);
   assert.deepEqual(o.codes.map((x: { code: string; label: string }) => [x.code, x.label]), [[code, "Welcome back"]]);
-  assert.equal((await c.app.inject({ method: "GET", url: "/api/shop/account/offers" })).statusCode, 401);
+  assert.equal((await c.app.inject({ method: "GET", url: "/api/shop/account" })).statusCode, 401);
   assert.ok(members.id);
 });
 
@@ -265,7 +272,7 @@ test("deleting a customer removes their personal data and their place in offers"
   assert.equal(await c.db.voucherCodes.get("GONE-CODE"), null);
   assert.equal((await c.api("GET", `/api/discounts/${solo.id}`)).json().state, "archived");
   assert.deepEqual((await c.api("GET", `/api/discounts/${shared.id}`)).json().audience.customerIds, [keep.customer.id]);
-  assert.match((await c.app.inject({ method: "GET", url: "/shop/account", headers: { cookie: session } })).body, /Sign in/, "the session is gone too");
+  assert.equal(await signedIn(c, session), null, "the session is gone too");
 });
 
 test("customer detail shows account state, profiles, codes, usage and orders", async () => {
@@ -273,8 +280,9 @@ test("customer detail shows account state, profiles, codes, usage and orders", a
   const item = await c.product("Cup", 10);
   const { customer, session } = await customerWithAccount(c, "dee@x.io", "Dee");
   await c.offer({ label: "Budget", effect: { type: "percent", bp: 1000 }, perCustomer: { maxAmountCents: 500 } });
-  const cart = await addToCart(c, [[item.id, 2]], session);
-  await c.app.inject({ method: "POST", url: "/shop/checkout", ...form({ name: "Dee", address: "1 Road" }, cart) });
+  const v = visitor(c.app, session);
+  await v.add(item.id, 2);
+  await v.buy(undefined, "Dee");
   const d = (await c.api("GET", `/api/customers/${customer.id}`)).json();
   assert.equal(d.activated, true);
   assert.equal(d.orders.length, 1);

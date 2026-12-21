@@ -1,0 +1,35 @@
+{
+  "$schema": "../../../packages/addons/openshop.addon.schema.json",
+  "manifestVersion": 1,
+  "id": "acme.extras",
+  "type": "extension",
+  "name": "Acme Extras",
+  "description": "Three small things for your pages: star ratings on products, a countdown to today's dispatch, and a notice.",
+  "version": "1.0.0",
+  "developer": { "name": "Acme", "url": "https://acme.example" },
+  "license": "MIT",
+  "openshop": "^0.2.3",
+  "capabilities": { "storefront": ["blocks", "actions"] },
+  "main": "index.js",
+  "storage": { "collections": { "ratings": { "indexes": [{ "fields": ["productId", "key"], "unique": true }] } } },
+  "storefront": {
+    "blocks": [
+      { "id": "stars", "title": "Star rating", "description": "Visitors rate the product and see what others gave.", "component": "shop/stars.js" },
+      {
+        "id": "countdown",
+        "title": "Dispatch countdown",
+        "description": "How long someone has to order for it to leave today.",
+        "component": "shop/Countdown.svelte",
+        "settings": { "required": ["hour"], "properties": { "hour": { "type": "integer", "title": "Orders leave at (hour)", "minimum": 1, "maximum": 23, "default": 16 }, "text": { "type": "string", "title": "What happens then", "maxLength": 80, "default": "and it leaves today" } } }
+      },
+      {
+        "id": "notice",
+        "title": "Notice",
+        "component": "shop/Notice.astro",
+        "settings": { "required": ["text"], "properties": { "text": { "type": "string", "title": "Text", "maxLength": 200 }, "tone": { "type": "string", "title": "Tone", "enum": ["info", "warm"], "enumNames": ["Calm", "Warm"], "default": "info" } } }
+      }
+    ],
+    "slots": [{ "slot": "product.after-buy", "block": "stars" }, { "slot": "cart.summary", "block": "countdown", "settings": { "hour": 16 } }],
+    "actions": ["ratings", "rate"]
+  }
+}

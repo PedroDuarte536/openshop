@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "required": [
+    "file"
+  ],
+  "properties": {
+    "file": {
+      "type": "string",
+      "title": "Name of the file",
+      "description": "In the folder of this server's databases. Letters, digits, dots and dashes, ending in .db or .sqlite.",
+      "default": "openshop.db",
+      "maxLength": 80
+    }
+  }
+}

@@ -1,0 +1,9 @@
+---
+import Live from "../components/Live.astro";
+---
+<Live as="checkout"><script>
+  import { mount } from "svelte";
+  import Checkout from "../components/Checkout.svelte";
+  const target = document.getElementById("os-live");
+  if (target) mount(Checkout, { target });
+</script></Live>

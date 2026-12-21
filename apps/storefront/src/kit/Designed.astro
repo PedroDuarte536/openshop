@@ -1,0 +1,7 @@
+---
+// The header or the footer that was made in the page builder.
+import Built from "../components/Built.astro";
+interface Props { part: "header" | "footer" }
+const { part } = Astro.props;
+---
+<Built design={Astro.locals.page.shop[part]} />

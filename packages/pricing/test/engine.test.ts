@@ -82,7 +82,7 @@ test("only the best automatic per-order offer applies", () => {
 
 test("codes: need the code; combinable codes stack with automatic offers", () => {
   const auto = offer({ label: "Sale", effect: { type: "percent", bp: 1000 } });
-  const code = offer({ label: "WELCOME10", trigger: "code", scope: "order", effect: { type: "amountOff", cents: 500 }, combinable: true });
+  const code = offer({ label: "WELCOME10", trigger: "code", scope: "order", effect: { type: "amountOff", cents: 500 }, together: { products: true } });
   assert.equal(price(input([line("x", 5000)], [auto, code])).totalCents, 4500, "no code, no code discount");
   const r = price(input([line("x", 5000)], [auto, code], { codes: ["WELCOME10"], vouchers: [voucher("WELCOME10", code.id)] }));
   assert.equal(r.totalCents, 4000);

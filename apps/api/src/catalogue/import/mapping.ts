@@ -41,7 +41,7 @@ export const PRESTASHOP: Preset = {
 export const PRESETS = [PRESTASHOP];
 
 /** Suggested target for each column: our own export headers, known aliases, properties by key or label, a preset. */
-export function autoMap(headers: string[], defs: AttributeDef[], opts: { preset?: Preset | null; createProperties: boolean }): Record<string, string> {
+export function autoMap(headers: string[], defs: AttributeDef[], opts: { preset?: Preset | null; createProperties: boolean; addonTargets?: string[] }): Record<string, string> {
   const out: Record<string, string> = {};
   const byKey = new Map(defs.map((d) => [d.key, d]));
   const byLabel = new Map(defs.map((d) => [d.label.trim().toLowerCase(), d]));
@@ -56,7 +56,8 @@ export function autoMap(headers: string[], defs: AttributeDef[], opts: { preset?
       const k = t.slice(5).trim();
       const d = byKey.get(k) ?? byLabel.get(k.toLowerCase());
       target = d ? `attr:${d.key}` : opts.createProperties && k && !RESERVED_KEYS.has(k.toLowerCase()) ? `new:${k}` : "ignore";
-    } else if (ALIASES[low]) target = ALIASES[low];
+    } else if (low.startsWith("addon:")) target = opts.addonTargets?.find((x) => x.toLowerCase() === low) ?? "ignore";
+    else if (ALIASES[low]) target = ALIASES[low];
     else if (byLabel.has(low)) target = `attr:${byLabel.get(low)!.key}`;
     else if (byKey.has(low)) target = `attr:${low}`;
     // A field is filled from one column only (the first that maps to it).
@@ -68,7 +69,7 @@ export function autoMap(headers: string[], defs: AttributeDef[], opts: { preset?
 }
 
 /** Validates a mapping against the file's columns and the shop's properties. */
-export function checkMapping(mapping: Record<string, string>, headers: string[], defs: AttributeDef[]): FieldProblem[] {
+export function checkMapping(mapping: Record<string, string>, headers: string[], defs: AttributeDef[], addonTargets: string[] = []): FieldProblem[] {
   const keys = new Set(defs.map((d) => d.key));
   const problems: FieldProblem[] = [];
   const seen = new Map<string, string>();
@@ -76,7 +77,7 @@ export function checkMapping(mapping: Record<string, string>, headers: string[],
     if (!headers.includes(col)) { problems.push({ column: col, message: "is not a column of this file" }); continue; }
     if (target === "ignore") continue;
     if (target.startsWith("new:")) { if (!target.slice(4).trim()) problems.push({ column: col, message: "the new property needs a name" }); continue; }
-    if (target.startsWith("attr:") ? !keys.has(target.slice(5)) : !(FIELDS as readonly string[]).includes(target)) { problems.push({ column: col, message: `unknown target "${target}"` }); continue; }
+    if (target.startsWith("addon:") ? !addonTargets.includes(target) : target.startsWith("attr:") ? !keys.has(target.slice(5)) : !(FIELDS as readonly string[]).includes(target)) { problems.push({ column: col, message: `unknown target "${target}"` }); continue; }
     if (seen.has(target)) problems.push({ column: col, message: `"${seen.get(target)}" already fills this field` });
     seen.set(target, col);
   }
@@ -91,6 +92,8 @@ export interface RowInput {
   attributes?: Record<string, unknown>;
   /** New properties (by label) -> raw text. */
   newAttributes?: Record<string, string>;
+  /** Values of addons: from CSV column -> text ("" = clear), from JSON addon id -> key -> value. */
+  addonCells?: Record<string, string>; addonValues?: Record<string, unknown>;
   bundle?: { refs: { ref: string; qty: number }[]; priceMode?: "sum" | "manual"; offerScope?: "targeted" | "all"; showOnComponents?: boolean } | null;
   variant?: { group: string | null; by: string[] | null; position: number | null };
   /** The description had HTML that was converted to text. */
@@ -141,6 +144,7 @@ export function convertCsvRow(raw: Record<string, string>, mapping: Record<strin
     const v = text.trim();
     const empty = v === "";
     if (target.startsWith("attr:")) { if (!empty || clear) (input.attributes ??= {})[target.slice(5)] = empty ? null : v; continue; }
+    if (target.startsWith("addon:")) { if (!empty || clear) (input.addonCells ??= {})[target] = v; continue; }
     if (target.startsWith("new:")) { if (!empty) (input.newAttributes ??= {})[target.slice(4).trim()] = v; continue; }
     switch (target as Field) {
       case "id": if (!empty) input.id = v; break;
@@ -195,6 +199,7 @@ export function convertJsonRow(p: Record<string, unknown>): { input: RowInput; p
   if (typeof p.description === "string") { const h = htmlToText(p.description); input.description = h.text; if (h.changed) input.htmlStripped = true; }
   if (Array.isArray(p.images)) input.images = p.images.filter((x): x is string => typeof x === "string");
   if (p.attributes && typeof p.attributes === "object" && !Array.isArray(p.attributes)) input.attributes = { ...(p.attributes as Record<string, unknown>) };
+  if (p.addonValues && typeof p.addonValues === "object" && !Array.isArray(p.addonValues)) input.addonValues = p.addonValues as Record<string, unknown>;
   const b = p.bundle as Record<string, unknown> | undefined | null;
   if (b && typeof b === "object") {
     const comps = Array.isArray(b.components) ? b.components as Record<string, unknown>[] : [];

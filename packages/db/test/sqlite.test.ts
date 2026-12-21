@@ -1,9 +1,9 @@
 import { test } from "node:test";
-import { SqliteDataStore } from "../src/index.ts";
-import { runContract } from "./contract.ts";
+import { SqliteDataStore } from "@openshop/db-sqlite/store";
+import { checkStore } from "../src/check.ts";
 
-test("SqliteDataStore passes the DataStore contract", async (t) => {
+test("SQLite does everything a database has to", async (t) => {
   const store = new SqliteDataStore(":memory:");
-  await runContract(store, t);
+  await checkStore(store, (what, run) => t.test(what, run));
   await store.close();
 });

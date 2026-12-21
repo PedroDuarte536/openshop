@@ -1,7 +1,8 @@
+import { linkApi } from "./shop-helpers.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SqliteDataStore } from "@openshop/db";
+import { memoryStore } from "./store.ts";
 import { buildApp, type AppOptions } from "../src/app.ts";
 import { ensureAdmin } from "../src/auth.ts";
 import { openDb } from "../src/types.ts";
@@ -9,8 +10,7 @@ import { openDb } from "../src/types.ts";
 export type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 
 /** An app on an in-memory database, signed in as an admin. */
-export async function make(opts: AppOptions = {}) {
-  const store = new SqliteDataStore(":memory:");
+export async function make(opts: AppOptions = {}, store = memoryStore()) {
   const db = openDb(store);
   await ensureAdmin(db, "admin@test.io", "pw-123456");
   const uploadDir = opts.uploadDir ?? mkdtempSync(join(tmpdir(), "up-"));
@@ -32,11 +32,6 @@ export async function make(opts: AppOptions = {}) {
   return { app, db, api, h, product, attribute, uploadDir };
 }
 
-export const form = (o: Record<string, string>, cookie?: string) => ({
-  payload: new URLSearchParams(o).toString(),
-  headers: { "content-type": "application/x-www-form-urlencoded", ...(cookie ? { cookie } : {}) },
-});
-
 export const cookieOf = (r: { headers: Record<string, unknown> }, name: string) => {
   const all = ([] as string[]).concat((r.headers["set-cookie"] as string | string[]) ?? []);
   const c = all.find((x) => x.startsWith(`${name}=`));
@@ -47,7 +42,7 @@ export const cookieOf = (r: { headers: Record<string, unknown> }, name: string) 
 export async function signedInCustomer(c: Awaited<ReturnType<typeof make>>, email: string, name = "Ann") {
   const cust = (await c.api("POST", "/api/customers", { email, name, address: "1 Road" })).json();
   const link = (await c.api("POST", `/api/customers/${cust.id}/links`, { purpose: "activate" })).json();
-  const set = await c.app.inject({ method: "POST", url: link.path, ...form({ password: "correct horse battery", confirm: "correct horse battery" }) });
-  if (set.statusCode !== 303) throw new Error(`activation failed: ${set.statusCode} ${set.body}`);
+  const set = await c.app.inject({ method: "POST", url: linkApi(link.path), payload: { password: "correct horse battery" } });
+  if (set.statusCode !== 200) throw new Error(`activation failed: ${set.statusCode} ${set.body}`);
   return { customer: cust, cookie: cookieOf(set, "cs") };
 }

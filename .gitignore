@@ -12,3 +12,11 @@ demo-data
 *.log
 .vscode
 coverage
+# installed addons (ADDONS_DIR); not packages/addons or examples/addons
+/addons
+/apps/api/addons
+# opens the addons' encrypted keys and passwords (SECRETS_KEY_FILE)
+secrets.key
+# the shop's finished pages (SITE_DIR): made again whenever they are missing
+/site
+/apps/api/site

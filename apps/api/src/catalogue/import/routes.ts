@@ -6,6 +6,7 @@ import { audit } from "../../audit.ts";
 import { negotiate } from "../../negotiate.ts";
 import type { Db } from "../../types.ts";
 import { cell } from "../export.ts";
+import { addonTargets, productAddonFields } from "../addon-values.ts";
 import { CatalogueError } from "../model.ts";
 import { sendCatalogueError } from "../products.ts";
 import { FIELD_LABELS, FIELDS, PRESETS } from "./mapping.ts";
@@ -85,7 +86,7 @@ export function registerImportAdmin(admin: FastifyInstance, { db, media }: { db:
       const defs = await db.attributes.find({}, { sort: { position: 1 } });
       const sample = (await db.importRows.find({ jobId: j.id }, { sort: { rowNo: 1 }, limit: 3 })).map((r) => r.raw);
       const { catalogue: _c, ...job } = j;
-      return { ...job, sample, targets: { fields: FIELDS.map((f) => ({ value: f, label: FIELD_LABELS[f] })), properties: defs.map((d) => ({ value: `attr:${d.key}`, label: d.label, type: d.type })) }, presets: PRESETS.map((p) => ({ key: p.key, name: p.name })) };
+      return { ...job, sample, targets: { fields: [...FIELDS.map((f) => ({ value: f as string, label: FIELD_LABELS[f] })), ...addonTargets(productAddonFields(await db.addons.find({}, { sort: { id: 1 } }))).map(({ value, label }) => ({ value, label }))], properties: defs.map((d) => ({ value: `attr:${d.key}`, label: d.label, type: d.type })) }, presets: PRESETS.map((p) => ({ key: p.key, name: p.name })) };
     }));
 
   admin.put<{ Params: { id: string } }>("/api/catalogue/imports/:id", { schema: { body: configureSchema }, ...strict }, async (req, reply) =>

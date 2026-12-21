@@ -317,7 +317,7 @@ export function registerStaffAdmin(admin: FastifyInstance, { db, staff }: { db: 
     const users = new Map((await db.users.find({})).map((u) => [u.id, u]));
     const items = r.items.map((e) => {
       const u = e.userId ? users.get(e.userId) : undefined, t = e.targetUserId ? users.get(e.targetUserId) : undefined;
-      return { ...e, userName: u?.name ?? (e.userId === "system" ? "System" : null), userStatus: u?.status ?? null, targetName: t?.name ?? null };
+      return { ...e, userName: u?.name ?? (e.userId === "system" ? "System" : e.userId?.startsWith("addon:") ? `Addon ${e.userId.slice(6)}` : null), userStatus: u?.status ?? null, targetName: t?.name ?? null };
     });
     if (csv) {
       const body = "\uFEFF" + csvRow(["time", "kind", "person", "person status", "detail", "permission", "reason", "method", "count", "ip", "browser"])

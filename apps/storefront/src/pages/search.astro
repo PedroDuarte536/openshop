@@ -1,0 +1,7 @@
+---
+import Built from "../components/Built.astro";
+import Page from "../components/Page.astro";
+import type { PageOf } from "../lib/data.ts";
+const page = Astro.locals.page as PageOf<"search">;
+---
+<Page as="search"><Built design={page.design} /></Page>

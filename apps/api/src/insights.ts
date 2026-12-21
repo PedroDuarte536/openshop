@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { DuplicateKeyError } from "@openshop/db";
 import { addLocalDays, instantToLocal, zonedToInstant, type PricingResult } from "@openshop/pricing";
+import { canonical, costTitles, joinsOf } from "./costs.ts";
 import { getSettings } from "./settings.ts";
 import { sendList } from "./negotiate.ts";
 import type { ChoiceEvent, Db, DiscountDoc, Order, OrderChoice } from "./types.ts";
@@ -8,27 +9,29 @@ import { CONFIG } from "./config.ts";
 import { searchFor } from "./catalogue/search/service.ts";
 
 // ---------------------------------------------------------------------------------------------------------------
-// Choice tracking: when a shopper can pick between a non-combinable code (e.g. an influencer's code) and the
-// automatic offers, we record that the choice was shown, and at checkout what they picked and how much more they
+// Choice tracking: when a shopper can pick between a code (e.g. an influencer's) and the offers it replaces, we record
+// that the choice was shown, and at checkout what they picked and how much more they
 // paid than the best option. This shows how many shoppers prefer the code even when it costs them more.
 
-/** The choice in a pricing result, if the shopper had one. */
-export function choiceOf(r: PricingResult, code: string | undefined): OrderChoice | null {
-  const auto = r.scenarios.find((s) => s.key === "automatic"), viaCode = r.scenarios.find((s) => s.key === "code");
-  if (!auto || !viaCode || !code) return null;
-  const best = auto.best ? "automatic" : "code";
-  const selected = viaCode.selected ? "code" : "automatic";
-  const selTotal = selected === "code" ? viaCode.totalCents : auto.totalCents, bestTotal = best === "code" ? viaCode.totalCents : auto.totalCents;
-  return { discountId: viaCode.appliedIds[0], code, options: { automatic: auto.totalCents / 100, code: viaCode.totalCents / 100 }, best, selected, extra: Math.max(0, selTotal - bestTotal) / 100 };
+/** The choices with a code in a pricing result: each code that is in some of the combinations and not in others. */
+export function choicesOf(r: PricingResult): OrderChoice[] {
+  if (r.scenarios.length < 2) return [];
+  const selected = r.scenarios.find((s) => s.selected)!, best = r.scenarios.find((s) => s.best)!;
+  return r.choiceCodes.map(({ discountId, code }): OrderChoice | null => {
+    const has = (s: (typeof r.scenarios)[number]) => s.appliedIds.includes(discountId), least = (list: typeof r.scenarios) => Math.min(...list.map((s) => s.totalCents));
+    const withCode = r.scenarios.filter(has), without = r.scenarios.filter((s) => !has(s));
+    if (!withCode.length || !without.length) return null;
+    return { discountId, code, options: { automatic: least(without) / 100, code: least(withCode) / 100 }, best: has(best) ? "code" : "automatic", selected: has(selected) ? "code" : "automatic", extra: Math.max(0, selected.totalCents - best.totalCents) / 100 };
+  }).filter((c) => c !== null);
 }
 
 /** A cart showed the choice (recorded once per cart and code offer). */
-export async function recordChoiceShown(db: Db, cartId: string, r: PricingResult, code: string | undefined, now = Date.now()) {
-  const c = choiceOf(r, code);
-  if (!c) return;
-  try {
-    await db.choiceEvents.insert({ id: `${cartId}:${c.discountId}`, cartId, discountId: c.discountId, code: c.code, shownAt: new Date(now).toISOString(), best: c.best, automaticCents: Math.round(c.options.automatic * 100), codeCents: Math.round(c.options.code * 100) });
-  } catch (e) { if (!(e instanceof DuplicateKeyError)) throw e; }
+export async function recordChoiceShown(db: Db, cartId: string, r: PricingResult, now = Date.now()) {
+  for (const c of choicesOf(r)) {
+    try {
+      await db.choiceEvents.insert({ id: `${cartId}:${c.discountId}`, cartId, discountId: c.discountId, code: c.code, shownAt: new Date(now).toISOString(), best: c.best, automaticCents: Math.round(c.options.automatic * 100), codeCents: Math.round(c.options.code * 100) });
+    } catch (e) { if (!(e instanceof DuplicateKeyError)) throw e; }
+  }
 }
 
 /** An order was placed after the choice: what was picked, and the extra paid. */
@@ -69,13 +72,29 @@ async function period(db: Db, q: { from?: string; to?: string }): Promise<Period
 const ordersIn = async (db: Db, fromIso: string, toIso: string) =>
   (await db.orders.find({ createdAt: { $gte: fromIso, $lt: toIso } })).filter((o) => o.status !== "cancelled");
 
+/** What the products brought in: delivery and other charges aren't the shop's turnover with its products. */
+const productCents = (o: Order) => cents(o.total) - cents(o.chargesTotal ?? 0);
+/** What was charged on top, by what it was for (tags the owner joined are one), and what offers took off it. */
+async function chargesByKind(db: Db, orders: Order[]) {
+  const rows = new Map<string, { kind: string; orders: number; amount: number; given: number }>(), joins = await joinsOf(db), title = await costTitles(db);
+  for (const o of orders) {
+    const list = (o.charges ?? []).map((c) => ({ ...c, kind: canonical(c.kind, joins) }));
+    for (const kind of new Set(list.map((c) => c.kind))) {
+      const r = rows.get(kind) ?? { kind, orders: 0, amount: 0, given: 0 };
+      r.orders++;
+      for (const c of list) if (c.kind === kind) { r.amount += cents(c.amount); r.given += cents(c.listAmount ?? c.amount) - cents(c.amount); }
+      rows.set(kind, r);
+    }
+  }
+  return [...rows.values()].map((r) => ({ ...r, title: title(r.kind), amount: eur(r.amount), given: eur(r.given) })).sort((a, b) => b.amount + b.given - a.amount - a.given);
+}
 function totals(orders: Order[]) {
   const discounted = orders.filter((o) => (o.discountTotal ?? 0) > 0);
-  const revenue = orders.reduce((a, o) => a + cents(o.total), 0);
-  const gross = orders.reduce((a, o) => a + cents(o.subtotal ?? o.total), 0);
-  const discountCost = orders.reduce((a, o) => a + cents(o.discountTotal), 0);
+  const revenue = orders.reduce((a, o) => a + productCents(o), 0);
+  const gross = orders.reduce((a, o) => a + cents(o.subtotal ?? o.total), 0), charges = orders.reduce((a, o) => a + cents(o.chargesTotal ?? 0), 0);
+  const discountCost = orders.reduce((a, o) => a + cents(o.discountTotal), 0), chargesDiscount = orders.reduce((a, o) => a + cents(o.chargesDiscount), 0);
   return {
-    orders: orders.length, ordersWithDiscount: discounted.length, revenue: eur(revenue), grossRevenue: eur(gross), discountCost: eur(discountCost),
+    orders: orders.length, ordersWithDiscount: discounted.length, revenue: eur(revenue), grossRevenue: eur(gross), charges: eur(charges), chargesDiscount: eur(chargesDiscount), discountCost: eur(discountCost),
     avgDiscount: discounted.length ? eur(discountCost / discounted.length) : 0,
     avgOrderValue: orders.length ? eur(revenue / orders.length) : 0,
     discountShare: gross ? Math.round((discountCost / gross) * 1000) / 10 : 0,
@@ -121,7 +140,7 @@ export function registerInsights(admin: FastifyInstance, { db }: { db: Db }) {
     const choices = choiceStats(await choicesIn(db, p));
     const saved = cur.flatMap((o) => o.savedForLater ?? []);
     return {
-      from: p.from, to: p.to, timezone: p.timezone, ...totals(cur), previous: totals(prev), choices,
+      from: p.from, to: p.to, timezone: p.timezone, ...totals(cur), chargesByKind: await chargesByKind(db, cur), previous: totals(prev), choices,
       savedForLater: { orders: cur.filter((o) => o.savedForLater?.length).length, extraPaid: eur(saved.reduce((a, s) => a + cents(s.extra), 0)) },
     };
   });
@@ -135,9 +154,9 @@ export function registerInsights(admin: FastifyInstance, { db }: { db: Db }) {
     if (groupBy === "day") {
       const byDay = new Map(p.days.map((d) => [d, [] as Order[]]));
       for (const o of orders) byDay.get(instantToLocal(Date.parse(o.createdAt), p.timezone).slice(0, 10))?.push(o);
-      const items = p.days.map((day) => { const t = totals(byDay.get(day)!); return { day, orders: t.orders, ordersWithDiscount: t.ordersWithDiscount, revenue: t.revenue, discountCost: t.discountCost }; });
+      const items = p.days.map((day) => { const t = totals(byDay.get(day)!); return { day, orders: t.orders, ordersWithDiscount: t.ordersWithDiscount, revenue: t.revenue, discountCost: t.discountCost, charges: t.charges, chargesDiscount: t.chargesDiscount }; });
       return sendList(req, reply, { items, total: items.length, filename: `discounts-by-day-${p.from}-${p.to}.csv`,
-        columns: [["day", (i) => i.day], ["orders", (i) => i.orders], ["orders with discount", (i) => i.ordersWithDiscount], ["revenue", (i) => i.revenue.toFixed(2)], ["discount cost", (i) => i.discountCost.toFixed(2)]] });
+        columns: [["day", (i) => i.day], ["orders", (i) => i.orders], ["orders with discount", (i) => i.ordersWithDiscount], ["revenue", (i) => i.revenue.toFixed(2)], ["discount cost", (i) => i.discountCost.toFixed(2)], ["delivery and other charges", (i) => i.charges.toFixed(2)], ["offers on those charges", (i) => i.chargesDiscount.toFixed(2)]] });
     }
     const ds = await discountMap();
     if (groupBy === "discount" || groupBy === "campaign") {
@@ -150,7 +169,7 @@ export function registerInsights(admin: FastifyInstance, { db }: { db: Db }) {
           const key = groupBy === "discount" ? d.discountId : campaign ?? "";
           const r = rows.get(key) ?? { key, name: groupBy === "discount" ? nameOf(ds, d.discountId, d.label) : campaign ?? "No campaign", label: groupBy === "discount" ? d.label : "", campaign, trigger: doc?.trigger ?? (d.code ? "code" : "automatic"), orders: 0, discountCost: 0, revenue: 0 };
           r.discountCost += cents(d.amount);
-          if (!seen.has(key)) { r.orders++; r.revenue += cents(o.total); seen.add(key); }
+          if (!seen.has(key)) { r.orders++; r.revenue += productCents(o); seen.add(key); }
           rows.set(key, r);
         }
       }

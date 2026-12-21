@@ -1,12 +1,13 @@
-// Shop search, category and "all products" pages (plan §2.5.6): text search, filters with counts, sorting and paging,
-// rendered by the page builder's widgets and working without JavaScript.
+// What search, category and "all products" pages show (plan §2.5.6): text search, filters with counts, sorting and
+// paging, shown by the page builder's widgets and working without JavaScript.
 //
-// Owner decision S-2a: pages are rendered with LIST prices (they contain nothing personal and may be cached). When a
-// visitor sorts or filters by price, the storefront script asks /api/shop/search (private, never cached) for the
-// order by their own prices and replaces the results. The HTML never carries discount data.
-import type { ProductCard, SearchFacet, SearchState } from "@openshop/renderer";
-import type { AttributeDef, Db, Product } from "../types.ts";
+// Owner decision S-2a: pages have LIST prices (they contain nothing personal and may be cached). When a visitor sorts
+// or filters by price, the shop's script asks /api/shop/search (private, never cached) for the order by their own
+// prices and replaces the results. The HTML never carries discount data.
+import type { SearchFacet, SearchState } from "@openshop/renderer";
+import type { AttributeDef, Db } from "../types.ts";
 import { catalogueVersion } from "./meta.ts";
+import { toCard } from "./product-page.ts";
 import { searchFor } from "./search/service.ts";
 import { parsePublicQuery, type Params, type PublicQuery } from "./search/params.ts";
 import { canonFromUrl, urlValue, type Result } from "./search/memory-index.ts";
@@ -21,7 +22,6 @@ export const SHOP_SORTS = [
 ];
 
 const fmtMoney = (cents: number) => (cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2));
-export const toCardOf = (p: Product, available: number): ProductCard => ({ id: p.id, name: p.name, price: p.price, image: p.images?.[0], href: `/shop/product/${p.id}`, ...(available <= 0 ? { soldOut: true } : {}) });
 
 /** The current search as ordered [name, value] pairs (one canonical order, so links and caches line up). */
 interface Current { q: string; categories: string[]; min: string; max: string; stock: boolean; attrs: [string, string[]][]; sort: string; page: number }
@@ -58,6 +58,8 @@ export interface ShopPageOptions {
   categoryId?: string | null;
   /** The search page without words or filters shows no results (only the filters). */
   emptyWithoutQuery?: boolean;
+  /** The currency symbol, for the labels of price filters. */
+  currency: string;
 }
 
 export async function shopSearchPage(db: Db, params: Params, o: ShopPageOptions) {
@@ -73,7 +75,7 @@ export async function shopSearchPage(db: Db, params: Params, o: ShopPageOptions)
   const r: Result = index.query(query);
   const none = o.emptyWithoutQuery && !pq.q && !hasFilters;
   const docs = none ? [] : await search.hydrate(r.ids, "public");
-  const results = docs.map((p) => toCardOf(p, snap.available.get(p.id) ?? p.stock));
+  const results = docs.map((p) => toCard(p, snap.available.get(p.id) ?? p.stock));
   const total = none ? 0 : r.total;
   const pages = Math.max(1, Math.ceil(total / pq.per));
   const cur = currentOf(pq, params, index.defs);
@@ -107,7 +109,7 @@ export async function shopSearchPage(db: Db, params: Params, o: ShopPageOptions)
       chips.push({ label, href: link((c) => { c.attrs = c.attrs.map(([k, xs]) => [k, k === key ? xs.filter((x) => x !== v) : xs] as [string, string[]]); }) });
     }
   }
-  if (cur.min || cur.max) chips.push({ label: cur.min && cur.max ? `€${cur.min} – €${cur.max}` : cur.min ? `From €${cur.min}` : `Up to €${cur.max}`, href: link((c) => { c.min = ""; c.max = ""; }) });
+  if (cur.min || cur.max) chips.push({ label: cur.min && cur.max ? `${o.currency}${cur.min} – ${o.currency}${cur.max}` : cur.min ? `From ${o.currency}${cur.min}` : `Up to ${o.currency}${cur.max}`, href: link((c) => { c.min = ""; c.max = ""; }) });
   if (cur.stock) chips.push({ label: "In stock", href: link((c) => { c.stock = false; }) });
 
   const pageHref = (n: number) => { const c: Current = structuredClone(cur); c.page = n; return href(o.path, pairs(c, onSearch)); };
@@ -163,7 +165,7 @@ export async function shopSearchJson(db: Db, pricing: PricingService, params: Pa
   return {
     personal,
     body: {
-      items: docs.map((p) => ({ ...toCardOf(p, snap.available.get(p.id) ?? p.stock), listCents: Math.round(p.price * 100), priceCents: priceOf ? priceOf(p.id) : Math.round(p.price * 100) })),
+      items: docs.map((p) => ({ ...toCard(p, snap.available.get(p.id) ?? p.stock), listCents: Math.round(p.price * 100), priceCents: priceOf ? priceOf(p.id) : Math.round(p.price * 100) })),
       total: r.total, page: pq.page, pages: Math.max(1, Math.ceil(r.total / pq.per)), corrected: r.corrected,
     },
   };

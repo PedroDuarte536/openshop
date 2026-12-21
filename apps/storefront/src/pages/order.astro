@@ -1,0 +1,9 @@
+---
+import Live from "../components/Live.astro";
+---
+<Live as="order"><script>
+  import { mount } from "svelte";
+  import Order from "../components/Order.svelte";
+  const target = document.getElementById("os-live");
+  if (target) mount(Order, { target });
+</script></Live>

@@ -1,0 +1,22 @@
+---
+// A product page of its own: the photos one below the other, and what is needed to buy staying next to them.
+import { Widget, price } from "openshop:shop";
+const { page, shop } = Astro.props, p = page.product;
+const photos = (p.images ?? []).filter((src) => src.startsWith("/") || src.startsWith("https://"));
+---
+<article class="nord-product">
+  <div class="nord-photos">
+    {photos.length ? photos.map((src, i) => <img src={src} alt={i ? "" : p.name} loading={i ? "lazy" : "eager"} />) : <Widget type="productGallery" ratio="4/5" />}
+  </div>
+  <div class="nord-buy">
+    <h1>{p.name}</h1>
+    <Widget type="productPrice" />
+    <Widget type="productOffers" heading="Your offers" />
+    <Widget type="productVariants" />
+    <Widget type="addToCart" label="Put it in the cart" />
+    {p.description && <p class="nord-text">{p.description}</p>}
+    {!!p.specs?.length && <details open><summary>Details</summary><dl>{p.specs.map((s) => <div><dt>{s.label}</dt><dd>{s.value}</dd></div>)}</dl></details>}
+    {p.bundle && <details open><summary>In this set</summary><ul>{p.bundle.components.map((c) => <li>{c.qty} × {c.href ? <a href={c.href}>{c.name}</a> : c.name}</li>)}</ul>{!!p.bundle.savings && <p>{price(p.bundle.savings, shop)} less than one by one</p>}</details>}
+  </div>
+</article>
+<Widget type="productBundles" heading="Also in these sets" />

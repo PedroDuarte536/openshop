@@ -9,6 +9,7 @@ import { strictValidator } from "./strict.ts";
 import { audit } from "./audit.ts";
 import type { Staff } from "./staff.ts";
 import type { Db } from "./types.ts";
+import { currencySymbol, getSettings } from "./settings.ts";
 
 const strict = { validatorCompiler: strictValidator };
 const noStore = (reply: FastifyReply) => reply.header("cache-control", "no-store");
@@ -104,7 +105,7 @@ export function registerStaffAuth(app: FastifyInstance, { db, staff, secret, agg
 }
 
 /** Signed-in staff (any permissions): who am I, my password, my sessions, sign-out, page-view beacons. */
-export function registerStaffSelf(admin: FastifyInstance, { db, secret }: Deps) {
+export function registerStaffSelf(admin: FastifyInstance, { db, secret, shopUrl }: Deps & { shopUrl?: string }) {
   const wrongCurrent = new FailureLimiter(5, 10 * 60_000);
   const beacons = new Map<string, { n: number; reset: number }>();
   const me = (req: FastifyRequest) => req.staff!;
@@ -116,7 +117,7 @@ export function registerStaffSelf(admin: FastifyInstance, { db, secret }: Deps) 
     const [owner] = await db.users.find({ sudo: true }, { limit: 1 });
     const sec = await getSecurity(db);
     return {
-      id: s.id, email: s.email, name: s.name, sudo: s.sudo, permissions: PERMISSION_IDS.filter((p) => s.perms.has(p)), mustChangePassword: s.mustChangePassword,
+      id: s.id, email: s.email, name: s.name, sudo: s.sudo, permissions: PERMISSION_IDS.filter((p) => s.perms.has(p)), mustChangePassword: s.mustChangePassword, currencySymbol: currencySymbol((await getSettings(db)).currency), shopUrl: shopUrl ?? null,
       owner: { name: owner?.name ?? "the shop owner" }, passwordPolicy: sec.passwordPolicy.staff, passwordRules: policyRules(sec.passwordPolicy.staff), activityRetentionDays: sec.activityRetentionDays,
     };
   });

@@ -6,6 +6,9 @@ import { audit } from "../audit.ts";
 import type { Db, Product } from "../types.ts";
 import { bundleAvailability, bundleSumCents, productsById } from "./bundles.ts";
 import { isDeleted, productType } from "./model.ts";
+import { recordFields } from "@openshop/addons";
+import { createStorage, fieldOf } from "../addons/storage.ts";
+import { withoutAddonFields } from "./addon-values.ts";
 import { CATALOGUE_TYPE, catalogueJson, csvStream, exportContext, MAX_EXPORT_ROWS, type Delimiter } from "./export.ts";
 import { parseAdminQuery, type Params } from "./search/params.ts";
 import { searchFor } from "./search/service.ts";
@@ -58,14 +61,29 @@ export function labelFacets(f: FacetCounts, index: SearchIndex, categories: Map<
   };
 }
 
+/** `addon.<id>.<key>=<value>`: products with that value of an addon, "yes"/"no", or "-" for none. Null: nothing was asked. */
+async function withAddonValues(db: Db, query: Params): Promise<Set<string> | null> {
+  let ids = null as Set<string> | null;
+  for (const [name, raw] of Object.entries(query)) {
+    const m = /^addon\.([a-z0-9]+\.[a-z0-9]+)\.([a-zA-Z0-9]+)$/.exec(name), a = m && (await db.addons.get(m[1])), f = a && recordFields(a.manifest, "product").fields.find((x) => x.key === m[2]);
+    if (!f) continue;
+    const v = String(raw), value = v === "-" ? null : f.type === "boolean" ? v === "yes" : v;
+    const found = (await db.products.find({ [fieldOf(a.id, f.key)]: value })).map((p) => p.id), before = ids;
+    ids = new Set(before ? found.filter((id) => before.has(id)) : found);
+  }
+  return ids;
+}
+
 export function registerProductList(admin: FastifyInstance, { db }: { db: Db }) {
+  const addonData = createStorage(db);
   admin.get("/api/products", async (req: FastifyRequest<{ Querystring: Params }>, reply) => {
     reply.header("vary", "Accept");
     const type = negotiate(req.headers.accept, TYPES);
     if (!type) return reply.code(406).send({ error: "not acceptable", accepts: TYPES });
     const search = searchFor(db);
     const index = await search.index("admin");
-    const q = parseAdminQuery(req.query, index.defs);
+    const q = parseAdminQuery(req.query, index.defs), byAddon = await withAddonValues(db, req.query);
+    if (byAddon) q.ids = q.ids ? q.ids.filter((id) => byAddon.has(id)) : [...byAddon];
 
     if (type !== "application/json") {
       const r = index.query({ ...q, skip: 0, limit: MAX_EXPORT_ROWS, facets: false });
@@ -93,7 +111,7 @@ export function registerProductList(admin: FastifyInstance, { db }: { db: Db }) 
         total: r.total, facets, corrected: r.corrected,
       };
     }
-    const extras = await productExtras(db, items);
-    return { items: items.map((p) => ({ ...p, extras: extras.get(p.id) })), total: r.total, facets, corrected: r.corrected };
+    const extras = await productExtras(db, items), manifests = (await db.addons.find({})).map((a) => a.manifest);
+    return { items: items.map((p) => ({ ...withoutAddonFields(p), ...addonData.valuesFor("product", p, manifests), extras: extras.get(p.id) })), total: r.total, facets, corrected: r.corrected };
   });
 }

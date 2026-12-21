@@ -1,15 +1,16 @@
 import { Component, ElementRef, HostListener, OnDestroy, OnInit, ViewChild, computed, effect, inject, input, signal, untracked, ViewEncapsulation } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { EMPTY, forkJoin, switchMap } from 'rxjs';
 import { DomSanitizer } from '@angular/platform-browser';
 import { SECTION_TEMPLATES, renderParts } from '@openshop/renderer';
 import type { Device, Node, ProductCard } from '@openshop/renderer';
-import { ApiService, ProductSummary, Category } from '../api.service';
+import { ApiService, ProductSummary, Category, drawnByTheme, type Themes } from '../api.service';
 import { BuilderStore } from './store';
 import { Palette } from './palette';
 import { Inspector } from './inspector';
 
 const WIDTH: Record<Device, number> = { desktop: 1280, tablet: 820, mobile: 390 };
-const SKELETON = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style id="os-css"></style></head><body class="os os-editor"><div id="os-head"></div><main id="os-root"></main><script src="/builder-frame.js"></script></body></html>`;
+const SKELETON = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style id="os-css"></style></head><body class="os os-editor"><div id="os-head"></div><div id="os-top" inert></div><main id="os-root"></main><div id="os-bottom" inert></div><script src="/builder-frame.js"></script></body></html>`;
 const BLANK = `<div class="os-blank" data-blank="1"><b>Your page is empty</b><br>Drag a widget or a section here, or open the Sections tab for ready-made starting points.</div>`;
 
 declare global { interface Window { osBuilderHost?: unknown } }
@@ -52,6 +53,7 @@ declare global { interface Window { osBuilderHost?: unknown } }
       <aside class="left"><os-palette /></aside>
 
       <section class="stage-wrap" #wrap (click)="onBackdrop($event)">
+        @if (byTheme(); as name) { <div class="newfeat" role="status"><span>Your theme {{ name }} draws this itself, so visitors don't see this design now. It is kept, and used again without the theme.</span><a routerLink="/themes">Themes</a></div> }
         @if (newWidgets(); as nw) {
           <div class="newfeat" role="status">
             <span>New for this page: {{ nw }}. Your design isn't changed until you add them.</span>
@@ -69,7 +71,7 @@ declare global { interface Window { osBuilderHost?: unknown } }
         </div>
       </section>
 
-      <aside class="right"><os-inspector /></aside>
+      <aside class="right"><os-inspector [frame]="system() === 'header' || system() === 'footer'" /></aside>
     </div>
   `,
 })
@@ -84,6 +86,9 @@ export class Builder implements OnInit, OnDestroy {
   WIDTH = WIDTH;
   doc = this.store.doc;
   slug = signal('');
+  private themes = signal<Themes | null>(null);
+  /** The name of the theme, when it draws this itself instead of showing the design. */
+  byTheme = computed(() => drawnByTheme(this.themes(), this.system()));
   system = signal<string | null>(null);
   errorMsg = signal('');
   cats = signal<Category[]>([]);
@@ -93,7 +98,7 @@ export class Builder implements OnInit, OnDestroy {
     const names: Record<string, string> = { searchFilters: 'filters', resultsBar: 'sorting and result count', productVariants: 'variant choices', bundleContents: 'bundle contents', productSpecs: 'product details', productBundles: '"As seen in these bundles"' };
     return missing.length ? missing.map((t) => names[t] ?? t).join(', ') : '';
   });
-  systemLabel = computed(() => ({ product: 'Product page · every product', category: 'Category page · every category', search: 'Search page · every search' } as Record<string, string>)[this.system() ?? ''] ?? '');
+  systemLabel = computed(() => ({ header: 'Header · every page', footer: 'Footer · every page', product: 'Product page · every product', category: 'Category page · every category', search: 'Search page · every search' } as Record<string, string>)[this.system() ?? ''] ?? '');
   status = signal<'idle' | 'saving' | 'saved' | 'error'>('idle');
   products = signal<ProductSummary[]>([]);
   ready = signal(false);
@@ -113,6 +118,10 @@ export class Builder implements OnInit, OnDestroy {
   private lastHead = '';
   private lastBody = '';
   private lastCss = '';
+  private lastAround = '';
+  /** The shop's header and footer, shown around the page. */
+  private around = signal<{ top: Node[]; bottom: Node[] } | null>(null);
+  private shopName = signal('');
   private resize?: ResizeObserver;
 
   /** Resolves product grids against the live catalogue, just like the published page does. */
@@ -127,7 +136,8 @@ export class Builder implements OnInit, OnDestroy {
   private parts = computed(() => {
     const preview = this.store.preview();
     const catalogue = this.products().length > 0;
-    try { return renderParts(this.store.doc(), { editor: !preview, products: catalogue ? this.resolver() : undefined, context: this.cats().length ? { categories: this.cats().map((c) => ({ name: c.name, slug: c.slug })) } : undefined }); } catch { return null; }
+    const a = this.around(), around = a && this.store.layout() === 'shop' && !['header', 'footer'].includes(this.system() ?? '') ? a : undefined;
+    try { return renderParts(this.store.doc(), { editor: !preview, ...(preview ? { sample: true } : {}), around, blockTitle: (id) => this.store.blocks().find((b) => b.id === id)?.title, products: catalogue ? this.resolver() : undefined, context: { shopName: this.shopName(), ...(this.cats().length ? { categories: this.cats().map((c) => ({ name: c.name, slug: c.slug })) } : {}) } }); } catch { return null; }
   });
 
   constructor() {
@@ -150,7 +160,14 @@ export class Builder implements OnInit, OnDestroy {
   ngOnInit() {
     this.frame.nativeElement.srcdoc = SKELETON;
     this.api.categories().subscribe({ next: (c) => this.cats.set(c), error: () => {} });
-    this.api.page(this.id()).subscribe((p) => { this.slug.set(p.slug); this.system.set(p.system ?? null); this.store.load({ title: p.title, theme: p.theme, nodes: p.nodes ?? [] }); });
+    this.api.blocks().subscribe({ next: (b) => this.store.blocks.set(b), error: () => {} });
+    this.api.themes().subscribe({ next: (t) => this.themes.set(t), error: () => {} });
+    forkJoin([this.api.page(this.id()), this.api.look()]).subscribe(([p, look]) => {
+      this.slug.set(p.slug); this.system.set(p.system ?? null); this.shopName.set(look.name);
+      this.store.load({ title: p.title, theme: p.theme, layout: p.layout, nodes: p.nodes ?? [] }, { ...look.theme, currency: look.currency });
+    });
+    this.api.pages().pipe(switchMap((all) => { const of = (k: string) => { const p = all.find((x) => x.system === k); return p ? this.api.page(p.id) : EMPTY; }; return forkJoin([of('header'), of('footer')]); }))
+      .subscribe({ next: ([top, bottom]) => this.around.set({ top: top.nodes ?? [], bottom: bottom.nodes ?? [] }), error: () => {} });
     // The canvas previews grids with the first visible products (the published page uses the live catalogue).
     this.api.productSummaries({ status: 'visible', sort: 'name', limit: '200' }).subscribe({ next: (p) => this.products.set(p.items), error: () => {} });
     this.resize = new ResizeObserver(([e]) => this.avail.set({ w: e.contentRect.width, h: e.contentRect.height }));
@@ -159,7 +176,7 @@ export class Builder implements OnInit, OnDestroy {
   ngOnDestroy() { this.resize?.disconnect(); delete window.osBuilderHost; window.removeEventListener('beforeunload', this.beforeUnload); }
   private beforeUnload = (e: BeforeUnloadEvent) => { if (this.store.dirty()) e.preventDefault(); };
 
-  onLoad() { this.ready.set(true); this.lastBody = this.lastHead = this.lastCss = ''; }
+  onLoad() { this.ready.set(true); this.lastBody = this.lastHead = this.lastCss = this.lastAround = ''; }
 
   private apply(parts: ReturnType<typeof renderParts> | null, sel: string | null, preview: boolean) {
     const win = this.frame.nativeElement.contentWindow as (Window & { osEditor?: any }) | null;
@@ -168,6 +185,7 @@ export class Builder implements OnInit, OnDestroy {
     if (parts) {
       if (parts.css !== this.lastCss) { d.getElementById('os-css')!.textContent = parts.css; this.lastCss = parts.css; }
       if (parts.head !== this.lastHead) { d.getElementById('os-head')!.innerHTML = parts.head; this.lastHead = parts.head; }
+      if (parts.top + parts.bottom !== this.lastAround) { d.getElementById('os-top')!.innerHTML = parts.top; d.getElementById('os-bottom')!.innerHTML = parts.bottom; this.lastAround = parts.top + parts.bottom; }
       const body = parts.body || (preview ? '' : BLANK);
       if (body !== this.lastBody) { d.getElementById('os-root')!.innerHTML = body; this.lastBody = body; }
     }
@@ -225,9 +243,12 @@ export class Builder implements OnInit, OnDestroy {
     const d = this.store.doc();
     if (!this.systemLabel() && !this.slug()) { this.status.set('error'); this.errorMsg.set('Give the page an address first'); return; }
     this.status.set('saving'); this.errorMsg.set('');
-    this.api.savePage(this.id(), { slug: this.slug(), title: d.title, theme: d.theme, nodes: d.nodes }).subscribe({
+    const { currency: _c, ...look } = d.theme, own = this.store.ownLook();
+    const save = this.api.savePage(this.id(), { slug: this.slug(), title: d.title, theme: own ? look : null, layout: this.store.layout(), nodes: d.nodes });
+    // The shop's look first, so that the page is published once, with it.
+    (own || JSON.stringify(d.theme) === JSON.stringify(this.store.shopTheme()) ? save : this.api.saveLook(look).pipe(switchMap(() => save))).subscribe({
       next: () => { this.store.markSaved(); this.status.set('saved'); },
-      error: (e) => { this.status.set('error'); this.errorMsg.set(e.status === 409 ? 'That address is already used by another page' : ''); },
+      error: (e) => { this.status.set('error'); this.errorMsg.set(e.status === 409 ? 'That address is already used by another page' : e.status === 400 ? e.error?.error ?? '' : ''); },
     });
   }
 }

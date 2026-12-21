@@ -1,0 +1,9 @@
+---
+// Finished HTML: nothing of it runs in the browser.
+const { settings } = Astro.props;
+---
+<p class:list={["notice", settings.tone]}>{settings.text}</p>
+<style>
+  .notice { margin: 0; padding: 1em 1.4em; border-left: 4px solid var(--primary); background: var(--surface); }
+  .warm { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--bg)); }
+</style>

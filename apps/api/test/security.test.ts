@@ -2,7 +2,7 @@
 // fail. Findings of the review that were fixed have a regression test here (marked FIXED).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SqliteDataStore } from "@openshop/db";
+import { memoryStore } from "./store.ts";
 import { TEMPLATES } from "@openshop/iam";
 import { buildApp } from "../src/app.ts";
 import { ensureAdmin, signToken } from "../src/auth.ts";
@@ -13,7 +13,7 @@ type Method = "GET" | "HEAD" | "POST" | "PATCH" | "PUT" | "DELETE";
 const T = (id: string) => TEMPLATES.find((t) => t.id === id)!.permissions;
 
 async function make() {
-  const store = new SqliteDataStore(":memory:");
+  const store = memoryStore();
   const db = openDb(store);
   await ensureAdmin(db, "owner@x.io", "owner-password-1");
   const app = buildApp(store, { authSecret: SECRET });
@@ -39,6 +39,9 @@ test("route inventory: every /api route is either public by design or declares a
   const PUBLIC = new Set([
     "POST /api/auth/login", "POST /api/auth/links/inspect", "POST /api/auth/links/consume", // sign-in and one-time links
     "POST /api/shop/orders", "GET /api/shop/products", "GET /api/shop/categories", // the shop (customers)
+    // Addons' backoffice pages: the shared script and styles, and an addon's page files behind a signed address that expires.
+    // They are files only; what a page does goes through POST /api/addon-views/…/call, which is an admin route.
+    "GET /api/addon-ui/sdk.js", "GET /api/addon-ui/sdk.css", "GET /api/addon-ui/:ticket/*",
   ]);
   const api = c.app.allRoutes.filter((r) => r.url.startsWith("/api/"));
   const unexpected = api.filter((r) => !admin.has(`${r.method} ${r.url}`) && !PUBLIC.has(`${r.method} ${r.url}`) && !r.url.startsWith("/api/shop/"));
@@ -222,7 +225,7 @@ test("client addresses: X-Forwarded-For is ignored unless TRUST_PROXY names the 
   assert.equal(parseTrustProxy("true"), true);
   assert.equal(parseTrustProxy(" 10.0.0.5,10.1.0.0/16 "), "10.0.0.5,10.1.0.0/16");
   const tryLogin = async (trustProxy: string | undefined, from: string, forwarded: string) => {
-    const store = new SqliteDataStore(":memory:");
+    const store = memoryStore();
     await ensureAdmin(openDb(store), "owner@x.io", "owner-password-1");
     const app = buildApp(store, { authSecret: SECRET, trustProxy: parseTrustProxy(trustProxy) });
     await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "owner@x.io", password: "wrong" }, remoteAddress: from, headers: { "x-forwarded-for": forwarded } });

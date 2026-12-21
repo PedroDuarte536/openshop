@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Shipments</title>
+<link rel="stylesheet" href="/api/addon-ui/sdk.css"><link rel="stylesheet" href="delivery.css"><script src="/api/addon-ui/sdk.js"></script><script src="kit.js" defer></script><script src="paper.js" defer></script><script src="shipments.js" defer></script></head>
+<body>
+  <p id="only" hidden></p>
+  <div class="tabs" id="tabs"></div>
+  <p class="row"><input id="q" type="search" placeholder="Order, name, town or product" aria-label="Find shipments"><button class="btn sm" id="labels" disabled>Print labels</button><button class="btn sm" id="lists" disabled>Print packing lists</button><button class="btn sm" id="file" disabled>Download for your carrier (CSV)</button><button class="btn sm primary" id="sendall" disabled>Mark as sent</button><span id="note" class="muted" role="status"></span></p>
+  <p id="error" class="error" role="alert" hidden></p>
+  <table><thead><tr><th><input type="checkbox" id="all" aria-label="Select all"></th><th>Order</th><th>To</th><th>How</th><th>Contents</th><th></th></tr></thead><tbody id="rows"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody></table>
+  <div id="paper"></div>
+</body>
+</html>

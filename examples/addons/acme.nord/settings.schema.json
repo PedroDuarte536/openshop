@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "properties": {
+    "claim": { "type": "string", "title": "Line under your shop's name", "maxLength": 80, "default": "Made to be used every day" },
+    "menu": { "type": "string", "title": "Where the menu is", "enum": ["side", "top"], "enumNames": ["At the side", "At the top"], "default": "side" },
+    "showFooter": { "type": "boolean", "title": "Show the footer from the page builder", "default": true }
+  }
+}

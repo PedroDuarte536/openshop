@@ -1,0 +1,17 @@
+---
+// A block of an addon. Svelte components are drawn in advance and come to life in the browser (scripts/blocks.ts), plain
+// JavaScript only runs there, and Astro components are finished here.
+import { render } from "svelte/server";
+import { blocks } from "../addons/blocks.ts";
+import { asAttribute, blockPage } from "../lib/context.ts";
+interface Props { id: string; settings: Record<string, unknown> }
+const { id, settings } = Astro.props, { page, safe } = Astro.locals;
+const b = safe ? undefined : blocks[id], Component = b?.component, addon = id.split("/")[0];
+const props = { settings, page: blockPage(page), currency: page.shop.currency.symbol };
+let body = "";
+if (b?.kind === "svelte") {
+  // One that only works in a browser is left for the browser: nobody should lose the page over it.
+  try { body = render(Component, { props: { ...props, shop: { money: (c: number) => `${props.currency}${(c / 100).toFixed(2)}`, call: () => new Promise(() => undefined) } } }).body; } catch (e) { console.error(`OpenShop: ${id} can't be drawn in advance: ${(e as Error).message}`); }
+}
+---
+{b && (b.kind === "astro" ? <Component {...props} /> : <div data-os-block={id} data-os-addon={addon} data-os-props={asAttribute(props)} data-os-drawn={body ? "" : undefined} set:html={body} />)}

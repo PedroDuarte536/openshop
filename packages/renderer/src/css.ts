@@ -196,19 +196,6 @@ body.os{margin:0;background:var(--bg);color:var(--text);font:400 17px/1.6 var(--
 .os-offer small{grid-column:1/-1;font-size:.82em}
 .os-offer--on b::before{content:"✓ ";color:var(--primary)}
 .os-offer--on span{color:var(--text);font-weight:700}
-.os-cart-pricing{display:grid;gap:14px;margin:20px 0}
-.os-cart-pricing fieldset{border:1.5px solid var(--line);border-radius:var(--radius);padding:12px 16px;margin:0;display:grid;gap:8px}
-.os-cart-pricing legend{font-weight:700;padding:0 4px}
-.os-cart-pricing label{display:flex;gap:10px;align-items:baseline;cursor:pointer}
-.os-cart-pricing .os-msg{margin:0;color:var(--muted)}
-.os-cart-pricing .os-msg--bad{color:#B42318}
-.os-codeform{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.os-codeform input{max-width:220px;text-transform:uppercase}
-.os-linkbtn{background:none!important;border:0!important;color:var(--primary)!important;padding:0 4px!important;text-decoration:underline;cursor:pointer;font-weight:600}
-.os-line-offers{font-size:.86em;color:var(--muted)}
-.os-line-offers summary{cursor:pointer}
-.os-line-offers ul{margin:6px 0 0;padding-left:18px}
-.os-account-offers{margin-bottom:24px}
 .os-pgal{display:grid;gap:12px}.os-pgal-t{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.os-pgal-t .os-fig{border-radius:calc(var(--radius)*.7)}
 .os-atc{display:flex;gap:10px;flex-wrap:wrap;align-items:stretch}
 .os-qty,.os-search input{padding:.9em 1.1em;border:1.5px solid var(--line);border-radius:calc(var(--radius)*1.5);background:var(--bg);color:inherit;font:inherit}
@@ -267,6 +254,8 @@ a.os-vb:hover{border-color:var(--primary)}
 .os-vb.is-disabled{opacity:.42;cursor:not-allowed}.os-vb.is-struck{text-decoration:line-through}
 .os-vsw{width:.95em;height:.95em;border-radius:50%;box-shadow:0 0 0 1px var(--line);flex:none}
 .os-vso{color:var(--muted);font-weight:500}
+.os-block{min-width:0}
+.os-preview{position:fixed;inset:auto 16px 16px;z-index:99;margin:0 auto;width:fit-content;max-width:calc(100% - 32px);padding:10px 18px;border-radius:99px;background:#111;color:#fff;font:500 14px/1.5 system-ui;box-shadow:0 6px 24px #0005}.os-preview a{color:#fff;text-decoration:underline;margin-left:8px}
 .os-note{padding:28px;border:1.5px dashed var(--line);border-radius:var(--radius);color:var(--muted);text-align:center}
 @keyframes os-rise{from{opacity:0;transform:translateY(32px)}to{opacity:1;transform:none}}
 @keyframes os-fade{from{opacity:0}to{opacity:1}}
@@ -276,14 +265,10 @@ a.os-vb:hover{border-color:var(--primary)}
 .os-a-rise,.os-a-fade,.os-a-zoom,.os-a-slide{animation-timing-function:linear;animation-fill-mode:both;animation-timeline:view();animation-range:entry 0% entry 42%}
 .os-a-rise{animation-name:os-rise}.os-a-fade{animation-name:os-fade}.os-a-zoom{animation-name:os-zoom}.os-a-slide{animation-name:os-slide}
 }}
-.os-shell-nav{display:flex;gap:20px;padding:16px 28px;border-bottom:1px solid var(--line);font-weight:600}
-.os-shell-nav a{color:inherit;text-decoration:none}
-.os-shell{max-width:1000px;margin:0 auto;padding:40px 28px}
-.os-shell table{border-collapse:collapse;width:100%}.os-shell td,.os-shell th{padding:10px;border-bottom:1px solid var(--line);text-align:left}
-.os-shell input,.os-shell textarea,.os-shell button{font:inherit;padding:11px 13px;border-radius:calc(var(--radius)*.7);border:1.5px solid var(--line);background:var(--bg);color:inherit}
-.os-shell button{background:var(--primary);color:var(--on-primary);border-color:transparent;font-weight:600;cursor:pointer}
-.os-stack{display:grid;gap:10px;max-width:440px}
-.os-shop-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:32px 22px}
+.os-name{font:800 22px/1.2 var(--font-head);letter-spacing:-.01em;color:inherit;text-decoration:none}.os-name img{width:auto}
+.os-cart-n{display:inline-grid;place-items:center;min-width:1.5em;height:1.5em;padding:0 .4em;border-radius:99px;background:var(--primary);color:var(--on-primary);font-size:.8em;font-weight:700}
+@media(max-width:640px){header .os-btn--sm{padding:.8em .6em}}
+.os-added{margin:0;width:100%;color:var(--muted)}.os-added a{color:var(--primary);font-weight:600}
 .os-editor *{animation:none!important}
 `.replace(/\n/g, "");
 

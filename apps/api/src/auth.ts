@@ -33,7 +33,7 @@ const b64 = (b: Buffer | string) => Buffer.from(b).toString("base64url");
 const mac = (body: string, key: Buffer) => b64(createHmac("sha256", key).update(body).digest());
 
 /** Who a token is for. Each audience signs with its own key derived from AUTH_SECRET, and the claim is checked too. */
-export type Audience = "admin" | "customer";
+export type Audience = "admin" | "customer" | "addon-ui" | "theme-preview";
 const keys = new Map<string, Buffer>();
 function keyFor(secret: string, aud: Audience): Buffer {
   const id = `${aud}\0${secret}`;

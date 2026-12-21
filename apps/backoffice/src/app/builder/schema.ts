@@ -103,6 +103,11 @@ PROP_FIELDS.productVariants = [
   { key: 'disabledStyle', label: 'Unavailable choices', kind: 'seg', options: [{ v: 'faded', label: 'Faded' }, { v: 'struck', label: 'Crossed out' }] },
 ];
 
+PROP_FIELDS.shopName = [{ key: 'src', label: 'Logo', kind: 'image', hint: 'Without one, the name of your shop is shown (Settings).' }, { key: 'height', label: 'Height of the logo', kind: 'number', min: 16, max: 160 }];
+// Its fields come from the addon (inspector.ts).
+PROP_FIELDS.addonBlock = [];
+PROP_FIELDS.cartLink = [{ key: 'label', label: 'Text', kind: 'text' }, { key: 'icon', label: 'Show the icon', kind: 'toggle' }];
+
 /** Shown at the top of a widget's Content tab. */
 export const NOTES: Partial<Record<NodeType, string>> = {
   productTitle: 'Shows the name of the product being viewed. You see a sample here; visitors see the real product.',
@@ -119,6 +124,8 @@ export const NOTES: Partial<Record<NodeType, string>> = {
   productSpecs: 'Lists the product\'s properties marked "shown on the product page". Sample data here.',
   productVariants: 'For products linked as variants: one line per property that tells them apart, one choice per value. A choice opens the product that differs only in that property; otherwise it is shown as unavailable. Sample data here.',
   bundleContents: 'For bundles: the products inside and, for a price you set below their total, what shoppers save. Sample data here.',
+  shopName: 'Leads to your front page. Made for the header.',
+  cartLink: 'Leads to the cart and shows how many things are in it. Made for the header.',
   productBundles: 'The visible bundles that contain the product being viewed. Sample data here.',
 };
 

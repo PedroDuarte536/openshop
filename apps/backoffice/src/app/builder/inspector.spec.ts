@@ -37,7 +37,7 @@ const field = (m: M, label: string) => {
 };
 
 describe('builder inspector: page design', () => {
-  it('applies themes, colours, fonts, roundness, currency and whole-page templates', async () => {
+  it('applies colours, fonts and roundness to the shop or the page, and whole-page templates', async () => {
     const { m, store } = await setup();
     expect(m.text('.ins-title')).toBe('Page design');
     await m.click(m.all('.presets .preset')[1]);
@@ -52,13 +52,21 @@ describe('builder inspector: page design', () => {
     expect(store.doc().theme.font).toBe('editorial');
     await slide(m, 'Corner roundness', '20');
     expect(store.doc().theme.radius).toBe(20);
-    await m.type('input[maxlength="3"]', '$');
-    expect(store.doc().theme.currency).toBe('$');
+    expect(m.text()).toContain('Changes below are for every page that uses them');
+    await m.click(toggle(m, "Use your shop's"));
+    expect(store.ownLook()).toBe(true);
+    expect(m.text()).toContain('Changes below are only for this page');
+    await m.click(toggle(m, "Use your shop's"));
+    expect(store.doc().theme).toEqual(store.shopTheme());
+    await m.click(toggle(m, "Show your shop's header and footer"));
+    expect([store.layout(), store.dirty()]).toEqual(['bare', true]);
+    const shops = store.doc().theme;
     await m.click(m.all('.tpl')[0]);
     expect(m.text('.tpl')).toContain('Click again to replace everything');
     await m.click(m.all('.tpl')[0]);
     expect(store.doc().nodes.length).toBeGreaterThan(3);
     expect(store.doc().title).toBe('Page');
+    expect(store.doc().theme).toEqual(shops); // a template doesn't change the colours of the whole shop
   });
 });
 
@@ -114,6 +122,20 @@ describe('builder inspector: content', () => {
     expect((store.find(img.id)!.props as { ratio: string }).ratio).toBe('16/9');
   });
 
+  it('settings of a block from an addon, and a note when the addon is gone', async () => {
+    const { m, store, ws } = await setup(['addonBlock']);
+    store.setProp(ws[0].id, 'block', 'acme.extras/countdown'); store.setProp(ws[0].id, 'settings', { until: '18:00' });
+    store.select(ws[0].id);
+    await m.settle();
+    expect(m.text()).toContain('The addon this came from is off or was removed');
+    store.blocks.set([{ id: 'acme.extras/countdown', addon: 'Extras', title: 'Countdown', description: 'Counts down.', fields: [{ key: 'until', title: 'Until', help: null, required: true, type: 'text' }, { key: 'bold', title: 'Bold', help: null, required: false, type: 'boolean' }] }]);
+    await m.settle();
+    expect(m.text()).toContain('Counts down. From Extras.');
+    expect((m.el.querySelector('input[name="until"]') as HTMLInputElement).value).toBe('18:00');
+    await m.type('input[name="until"]', '20:00');
+    await m.check('input[name="bold"]', true);
+    expect(store.selected()!.props['settings']).toEqual({ until: '20:00', bold: true });
+  });
   it('icons, artwork, photos (upload and its errors) and repeated items', async () => {
     const { m, store, ws } = await setup(['iconBox', 'image', 'faq', 'gallery', 'productOffers']);
     const [ib, img, faq, gal, offers] = ws;

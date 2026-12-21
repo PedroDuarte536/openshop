@@ -1,4 +1,6 @@
+import { createStorage } from "./addons/storage.ts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { emit } from "./events.ts";
 import { DuplicateKeyError } from "@openshop/db";
 import { addLocalDays, describeEffect, discountState, parseLocal, zonedToInstant } from "@openshop/pricing";
 import { strictValidator } from "./strict.ts";
@@ -40,13 +42,13 @@ export function registerCustomersAdmin(admin: FastifyInstance, { db, accounts, p
   const userOf = (req: FastifyRequest) => req.userId ?? "unknown";
   const notFound = (reply: FastifyReply) => reply.code(404).send({ error: "not found" });
   const invalid = (reply: FastifyReply, field: string, message: string) => reply.code(400).send({ error: "Please fix the highlighted fields.", fields: [{ field, message }] });
-  const now = () => Date.now();
+  const now = () => Date.now(), addonData = createStorage(db);
 
   // ---------------------------------------------------------------- customers
   admin.get("/api/customers", perm("customers.view"), async () => {
-    const [customers, members, profiles] = await Promise.all([db.customers.find({}, { sort: { email: 1 } }), db.profileMembers.find({}), db.profiles.find({})]);
-    const names = new Map(profiles.map((p) => [p.id, p.name]));
-    return customers.map((c) => ({ ...publicCustomer(c), profiles: members.filter((m) => m.customerId === c.id).map((m) => ({ id: m.profileId, name: names.get(m.profileId) ?? "" })) }));
+    const [customers, members, profiles, addons] = await Promise.all([db.customers.find({}, { sort: { email: 1 } }), db.profileMembers.find({}), db.profiles.find({}), db.addons.find({})]);
+    const manifests = addons.map((a) => a.manifest), names = new Map(profiles.map((p) => [p.id, p.name]));
+    return customers.map((c) => ({ ...publicCustomer(c), ...addonData.valuesFor("customer", c, manifests), profiles: members.filter((m) => m.customerId === c.id).map((m) => ({ id: m.profileId, name: names.get(m.profileId) ?? "" })) }));
   });
 
   admin.post("/api/customers", { ...perm("customers.manage"), schema: { body: customerCreate }, ...strict }, async (req, reply) => {
@@ -56,6 +58,7 @@ export function registerCustomersAdmin(admin: FastifyInstance, { db, accounts, p
     if (await db.customers.count({ email })) return reply.code(409).send({ error: "A customer with this email already exists.", fields: [{ field: "email", message: "already a customer" }] });
     const c = await db.customers.insert({ email, name: b.name.trim(), address: (b.address ?? "").trim(), createdAt: new Date().toISOString(), sessionVersion: 0 });
     await audit(db, userOf(req), "create", "customer", c.id, undefined, { email, name: c.name });
+    await emit(db, { type: "customer.created", data: { customerId: c.id } });
     return reply.code(201).send(publicCustomer(c));
   });
 
@@ -138,8 +141,9 @@ export function registerCustomersAdmin(admin: FastifyInstance, { db, accounts, p
     const t = now();
     const members = await db.profileMembers.find({ profileId: p.id });
     const rules = (await db.discounts.find({ "audience.type": "profiles" })).filter((d) => d.audience.type === "profiles" && d.audience.profileIds.includes(p.id));
+    const without = (await db.discounts.find({ "audience.type": "everyone" })).filter((d) => d.audience.type === "everyone" && d.audience.exceptProfileIds?.includes(p.id));
     return {
-      ...p, memberCount: members.length, activeMembers: members.filter((m) => !m.validUntil || Date.parse(m.validUntil) > t).length,
+      ...p, excludedFrom: without.filter((d) => d.status !== "archived").map((d) => ({ id: d.id, name: d.name })), memberCount: members.length, activeMembers: members.filter((m) => !m.validUntil || Date.parse(m.validUntil) > t).length,
       rules: rules.map((d) => ({ id: d.id, name: d.name, label: d.label, state: discountState({ ...d, usedCount: Number(d.usedCount) || 0 }, t), effect: describeEffect(d) })),
     };
   };
@@ -177,6 +181,8 @@ export function registerCustomersAdmin(admin: FastifyInstance, { db, accounts, p
     const view = await profileView(p);
     if (view.memberCount) return reply.code(409).send({ error: "Remove the members first.", code: "in_use" });
     if (view.rules.some((r) => r.state !== "archived")) return reply.code(409).send({ error: "Archive this profile's offers first.", code: "in_use" });
+    // It has no members, so nobody gets an offer now that they didn't have before.
+    for (const d of await db.discounts.find({ "audience.type": "everyone" })) if (d.audience.type === "everyone" && d.audience.exceptProfileIds?.includes(p.id)) { const rest = d.audience.exceptProfileIds.filter((x) => x !== p.id); await db.discounts.updateWhere(d.id, {}, { set: { audience: { type: "everyone", ...(rest.length ? { exceptProfileIds: rest } : {}) } }, inc: { version: 1 } }); }
     await db.profiles.delete(p.id);
     await audit(db, userOf(req), "delete", "profile", p.id, p);
     return reply.code(204).send();

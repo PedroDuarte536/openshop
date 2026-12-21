@@ -3,20 +3,20 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SqliteDataStore } from "@openshop/db";
+import { memoryStore } from "./store.ts";
 import { buildApp } from "../src/app.ts";
 import { ensureAdmin } from "../src/auth.ts";
 import { openDb } from "../src/types.ts";
+import { visitor } from "./shop-helpers.ts";
 
 async function make() {
-  const store = new SqliteDataStore(":memory:");
+  const store = memoryStore();
   await ensureAdmin(openDb(store), "Admin@Test.io", "pw-123456");
   const app = buildApp(store, { authSecret: "test-secret", uploadDir: mkdtempSync(join(tmpdir(), "up-")) });
   const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "admin@test.io", password: "pw-123456" } });
   const h = { authorization: `Bearer ${login.json().token}` };
   return { app, h };
 }
-const form = (o: Record<string, string>) => ({ payload: new URLSearchParams(o).toString(), headers: { "content-type": "application/x-www-form-urlencoded" } });
 
 test("admin routes need a token; login validates credentials", async () => {
   const { app } = await make();
@@ -33,7 +33,9 @@ test("every admin route needs a token (C3): found by scanning the source, so new
   const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(d, e.name)) : e.name.endsWith(".ts") ? [join(d, e.name)] : []));
   const re = /\b([a-zA-Z]+)\.(get|post|put|patch|delete)(?:<[^(]*?>)?\(["`](\/api\/[^"`]*)["`]/g;
   const routes = files(dir).flatMap((f) => [...readFileSync(f, "utf8").matchAll(re)].map((m) => ({ on: m[1], method: m[2].toUpperCase(), url: m[3] })));
-  const isPublic = (url: string) => url.startsWith("/api/shop/") || url === "/api/auth/login" || url.startsWith("/api/auth/links/");
+  const isPublic = (url: string) => url.startsWith("/api/shop/") || url === "/api/auth/login" || url.startsWith("/api/auth/links/")
+    // Files of addons' backoffice pages: a frame can't send the session, so the address itself is signed (addon-backoffice.test.ts).
+    || url.startsWith("/api/addon-ui/");
   // Routes registered on the app itself (not the authenticated scope) must be the public ones.
   assert.deepEqual(routes.filter((r) => r.on === "app" && !isPublic(r.url)), []);
   const admin = routes.filter((r) => !isPublic(r.url));
@@ -77,7 +79,7 @@ test("product grids are filled from the catalogue and re-rendered on change", as
   const cat = (await app.inject({ method: "POST", url: "/api/categories", headers: h, payload: { name: "Home", slug: "home-goods" } })).json();
   const page = await app.inject({ method: "POST", url: "/api/pages", headers: h, payload: { slug: "landing", title: "L", nodes: [sec([grid({ categoryId: cat.id, items: [{ name: "FAKE", price: 1 }] })])] } });
   assert.equal(page.statusCode, 201);
-  assert.doesNotMatch(page.json().html, /FAKE/);
+  assert.doesNotMatch((await app.inject({ url: "/s/landing" })).body, /FAKE/);
   const pid = (await app.inject({ method: "POST", url: "/api/products", headers: h, payload: { name: "Lamp", price: 20, stock: 1, categoryId: cat.id } })).json().id;
   await app.inject({ method: "POST", url: "/api/products", headers: h, payload: { name: "Other", price: 5, stock: 1 } });
   const served = await app.inject({ method: "GET", url: "/s/landing" });
@@ -96,13 +98,19 @@ test("page documents are validated, cleaned, and rendered with theme", async () 
   assert.equal(bad.statusCode, 400);
   const evil = await app.inject({ method: "POST", url: "/api/pages", headers: h, payload: { slug: "evil", title: "x", theme: { primary: "red;}</style><script>1</script>" }, nodes: [{ id: "s1", type: "section", style: { color: "red;}</style>" }, children: [] }] } });
   assert.equal(evil.statusCode, 201);
-  // The only script a published page may contain is the shop's own storefront script.
-  assert.deepEqual(evil.json().html.match(/<script[^>]*>/g), ['<script src="/assets/shop.js" defer>']);
-  assert.doesNotMatch(evil.json().html, /<script>1/);
+  // Pages only load the shop's own script files: nothing is written into them.
+  const shown = (await app.inject({ url: "/s/evil" })).body;
+  assert.ok(shown.match(/<script[^>]*>/g)!.every((t) => /^<script type="module" src="\/assets\/shop\/[\w.-]+\.js">$/.test(t)));
+  assert.doesNotMatch(shown, /<script>1|red;\}/);
   assert.equal(evil.json().theme.primary, "#2B4BFF");
   const home = await app.inject({ method: "POST", url: "/api/pages", headers: h, payload: { slug: "home", title: "Home", theme: { primary: "#E4442B" }, nodes: [sec([{ id: "h1", type: "heading", props: { text: "Welcome" } }])] } });
   assert.match((await app.inject({ method: "GET", url: "/" })).body, /Welcome/);
-  assert.match((await app.inject({ method: "GET", url: "/shop" })).body, /--primary:#E4442B/);
+  assert.match((await app.inject({ method: "GET", url: "/" })).body, /--primary:#E4442B/, "a look of its own");
+  assert.match((await app.inject({ method: "GET", url: "/shop" })).body, /--primary:#2B4BFF/, "other pages keep the shop's");
+  const look = await app.inject({ method: "PUT", url: "/api/look", headers: h, payload: { theme: { primary: "#123456", font: "editorial", currency: "£", bogus: 1 } } });
+  assert.deepEqual([look.json().theme.primary, look.json().theme.font, look.json().currency, "bogus" in look.json().theme], ["#123456", "editorial", "€", false]);
+  assert.match((await app.inject({ method: "GET", url: "/shop" })).body, /--primary:#123456/);
+  assert.match((await app.inject({ method: "GET", url: "/" })).body, /--primary:#E4442B/);
   const put = await app.inject({ method: "PUT", url: `/api/pages/${home.json().id}`, headers: h, payload: { slug: "home", title: "Home 2", nodes: [] } });
   assert.equal(put.json().title, "Home 2");
   assert.equal((await app.inject({ method: "GET", url: "/s/nope" })).statusCode, 404);
@@ -153,20 +161,20 @@ test("storefront: cart cookie, checkout, confirmation, escaping", async () => {
   const shop = await app.inject({ method: "GET", url: "/shop" });
   assert.match(shop.body, /&lt;b&gt;Hat/);
   assert.doesNotMatch(shop.body, /<b>Hat/);
-  const add = await app.inject({ method: "POST", url: "/shop/cart/add", ...form({ productId: pid, qty: "2" }) });
-  assert.equal(add.statusCode, 303);
-  const cookie = String(add.headers["set-cookie"]).split(";")[0];
-  const cart = await app.inject({ method: "GET", url: "/shop/cart", headers: { cookie } });
-  assert.match(cart.body, /30\.00/);
-  const bad = await app.inject({ method: "POST", url: "/shop/checkout", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, payload: "name=A&email=nope&address=x" });
-  assert.equal(bad.statusCode, 400);
-  const co = await app.inject({ method: "POST", url: "/shop/checkout", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, payload: "name=Ann&email=ann%40x.io&address=1+Road" });
-  assert.equal(co.statusCode, 303);
-  const conf = await app.inject({ method: "GET", url: String(co.headers.location) });
-  assert.match(conf.body, /Thank you, Ann/);
-  assert.match((await app.inject({ method: "GET", url: "/shop/cart", headers: { cookie } })).body, /empty/);
+  const v = visitor(app), cart = await v.add(pid, 2);
+  assert.match(String(v.cookie()), /^cart=[a-f0-9-]{36}$/);
+  assert.deepEqual([cart.count, cart.totalCents, cart.items[0].name], [2, 3000, "<b>Hat</b>"]);
+  const bad = await v.call("PUT", "/api/shop/checkout/steps/contact", { values: { name: "A", email: "nope" } });
+  assert.deepEqual([bad.statusCode, bad.json().fields], [422, [{ field: "email", message: "must be an email address" }]]);
+  const id = await v.buy("ann@x.io");
+  const conf = await v.ok("GET", `/api/shop/orders/${id}`);
+  assert.deepEqual([conf.name, conf.totalCents, conf.answers], ["Ann", 3000, [{ title: "Delivery address", items: [{ label: "Address", value: "1 Road\n1200-001 Lisbon\nPortugal" }] }]]);
+  const confirmation = await app.inject({ url: `/shop/order/${id}` });
+  assert.deepEqual([confirmation.statusCode, confirmation.headers["cache-control"], confirmation.headers["referrer-policy"]], [200, "private, no-store", "no-referrer"]);
+  assert.doesNotMatch(confirmation.body, /Ann|Hat/, "the page itself has nothing of the order");
+  assert.deepEqual((await v.cart()).items, []);
   assert.equal((await app.inject({ method: "GET", url: `/api/products/${pid}`, headers: h })).json().stock, 3);
-  assert.equal((await app.inject({ method: "POST", url: "/shop/cart/add", ...form({ productId: "nope", qty: "1" }) })).statusCode, 400);
+  assert.equal((await v.call("POST", "/api/shop/cart/items", { productId: "nope" })).statusCode, 409);
   assert.equal((await app.inject({ method: "GET", url: "/" })).statusCode, 302);
 });
 
@@ -174,7 +182,7 @@ test("essential pages exist, render real data, and can't be moved or deleted", a
   const { app, h } = await make();
   const list = (await app.inject({ method: "GET", url: "/api/pages", headers: h })).json();
   const sys = list.filter((p: any) => p.system);
-  assert.deepEqual(sys.map((p: any) => p.system).sort(), ["category", "product", "search"]);
+  assert.deepEqual(sys.map((p: any) => p.system).sort(), ["category", "footer", "header", "product", "search"]);
   const productPage = sys.find((p: any) => p.system === "product");
   // editing keeps the fixed address
   const full = (await app.inject({ method: "GET", url: `/api/pages/${productPage.id}`, headers: h })).json();
@@ -192,7 +200,7 @@ test("essential pages exist, render real data, and can't be moved or deleted", a
   assert.equal(prod.statusCode, 200);
   assert.match(prod.body, /Blue &lt;i&gt;Mug&lt;\/i&gt;/);
   assert.match(prod.body, /€12\.50/);
-  assert.match(prod.body, new RegExp(`name="productId" value="${mug.id}"`));
+  assert.match(prod.body, new RegExp(`data-os-add="${mug.id}"`));
   assert.doesNotMatch(prod.body, /Linen mug/); // never leaks the editor's sample data
   assert.equal((await app.inject({ method: "GET", url: "/shop/product/nope" })).statusCode, 404);
 

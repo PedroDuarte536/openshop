@@ -132,7 +132,7 @@ curl -s localhost:3000/api/orders                                               
 | Permission model | `npm test -w @openshop/iam` | Catalogue, closure, templates (= plan §2.4), password rules, feature registry |
 | DataStore | `npm test -w @openshop/db` | Includes the new `deleteWhere` |
 | API | `npm test -w @openshop/api` | 21 IAM flow tests, plus the **access matrix** (32 rows × 14 personas, every admin route) → `apps/api/test/out/access-report.md` |
-| Backoffice | `cd apps/backoffice && npx ng test --no-watch` (Angular CLI needs Node ≥ 22.22.3 or 24) | Guards, menus per persona (from the matrix), No access, team, groups, join, account, activity, security, read-only screens |
+| Backoffice | `cd apps/backoffice && npx ng test --no-watch` | Guards, menus per persona (from the matrix), No access, team, groups, join, account, activity, security, read-only screens |
 | Browser | `scripts/e2e-access.py` (see README) | Every persona: landing page, menu, all 15 screens by address, real actions; owner flows end to end (392 checks, including CSP and hostile-text checks) |
 | Security | part of `npm test -w @openshop/api` (`security.test.ts`) | 12 attack tests; see `docs/iam-security-review.md` |
 | Types | `npm run typecheck` | |
@@ -147,7 +147,7 @@ curl -s localhost:3000/api/orders                                               
 cd openshop-v2-clean
 set -a; . ./.env.demo; set +a; export BACKOFFICE_URL=http://localhost:4200
 node apps/api/src/main.ts                                   # API on :3000
-cd apps/backoffice && npx ng serve --port 4200              # backoffice (Node >= 22.22.3 or 24)
+cd apps/backoffice && npx ng serve --port 4200              # backoffice
 # fresh data: stop the API, rm -rf demo-data && mkdir demo-data, start the API, then
 python3 scripts/seed-demo.py                                # shop, customers, team
 # optional history for Insights (API stopped): DB_PATH=./demo-data/db.sqlite node scripts/seed-history.ts

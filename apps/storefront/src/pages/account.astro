@@ -1,0 +1,9 @@
+---
+import Live from "../components/Live.astro";
+---
+<Live as="account"><script>
+  import { mount } from "svelte";
+  import Account from "../components/Account.svelte";
+  const target = document.getElementById("os-live");
+  if (target) mount(Account, { target });
+</script></Live>

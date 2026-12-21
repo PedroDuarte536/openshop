@@ -18,16 +18,15 @@ const state = (over: Partial<SearchState> = {}): SearchState => ({
 const results = [{ id: "p1", name: XSS, price: 12, href: "/shop/product/p1", soldOut: true }];
 /** No markup from the data: no script or img elements, and no dangerous link targets or inline handlers in attributes. */
 const noScript = (html: string) => {
-  const h = html.replace(/<script src="\/assets\/shop\.js" defer><\/script>/, "");
-  assert.doesNotMatch(h, /<script|<img src=x/i);
-  assert.doesNotMatch(h, /(href|src|action|style)="[^"]*(javascript:|data:text|\/\/evil)/i);
+  assert.doesNotMatch(html, /<script|<img src=x/i);
+  assert.doesNotMatch(html, /(href|src|action|style)="[^"]*(javascript:|data:text|\/\/evil)/i);
   // Attribute values are escaped (no raw quotes inside), so removing them leaves only real attribute names.
-  assert.doesNotMatch(h.replace(/="[^"]*"/g, '=""'), /<[^>]+\son[a-z]+=/i, "no event handler attributes");
+  assert.doesNotMatch(html.replace(/="[^"]*"/g, '=""'), /<[^>]+\son[a-z]+=/i, "no event handler attributes");
 };
 
 test("filters, results bar and paging: GET forms and server-built links only; everything escaped", () => {
   const ctx: RenderContext = { query: "mug", results, search: state() };
-  const html = renderPage(page(newWidget("searchFilters"), newWidget("resultsBar"), { ...newWidget("productGrid"), props: { source: "results", limit: 24, cols: 3, paginate: true } }), { context: ctx, shopScript: true });
+  const html = renderPage(page(newWidget("searchFilters"), newWidget("resultsBar"), { ...newWidget("productGrid"), props: { source: "results", limit: 24, cols: 3, paginate: true } }), { context: ctx });
   noScript(html);
   assert.match(html, /<form method="get" action="\/search" data-os-filters>/);
   assert.match(html, /<input type="hidden" name="q" value="&lt;\/style&gt;&lt;script&gt;/);
@@ -69,7 +68,7 @@ test("product details, bundle contents, bundles containing the product, variants
       ],
     },
   };
-  const html = renderPage(page(newWidget("productSpecs"), newWidget("bundleContents"), newWidget("productBundles"), newWidget("productVariants")), { context: ctx, shopScript: true });
+  const html = renderPage(page(newWidget("productSpecs"), newWidget("bundleContents"), newWidget("productBundles"), newWidget("productVariants")), { context: ctx });
   noScript(html);
   assert.match(html, /<dt>&lt;\/style&gt;&lt;script&gt;/);
   assert.match(html, /<span class="os-bc-q">2 ×<\/span> <span class="os-bc-n"><a href="\/shop\/product\/a1">&lt;\/style&gt;/);
@@ -93,10 +92,4 @@ test("the editor shows sample data for every new widget; templates include them"
   const clean = normalizeDoc(page({ id: "w1", type: "searchFilters", props: { layout: "evil", maxValues: 500, heading: XSS.repeat(5) } }));
   const props = clean.nodes[0].children![0].children![0].props;
   assert.deepEqual([props.layout, props.maxValues, String(props.heading).length], ["sidebar", 20, 60]);
-});
-
-test("result pages can be kept out of search engines, with a canonical link", () => {
-  const html = renderPage(page(newWidget("heading")), { meta: { noindex: true, canonical: "/shop/category/mugs" } });
-  assert.match(html, /<meta name="robots" content="noindex,follow"><link rel="canonical" href="\/shop\/category\/mugs">/);
-  assert.doesNotMatch(renderPage(page(newWidget("heading")), { meta: { canonical: "javascript:x" } }), /canonical/);
 });

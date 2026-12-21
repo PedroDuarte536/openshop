@@ -1,0 +1,9 @@
+---
+const { settings } = Astro.props;
+---
+<figure class="quote"><blockquote>{settings.text}</blockquote>{settings.by && <figcaption>{settings.by}</figcaption>}</figure>
+<style>
+  .quote { margin: 0; padding: 8vw 6vw; text-align: center; background: var(--surface); }
+  blockquote { margin: 0 auto; max-width: 22em; font-family: var(--font-head); font-size: clamp(1.6rem, 3.4vw, 3rem); line-height: 1.2; text-wrap: balance; }
+  figcaption { margin-top: 1.4em; color: var(--muted); }
+</style>

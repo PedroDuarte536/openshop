@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "required": [
+    "url"
+  ],
+  "properties": {
+    "url": {
+      "type": "string",
+      "title": "Connection string",
+      "description": "As your provider shows it: postgres://user:password@host:5432/database. Add ?sslmode=verify-full for an encrypted connection whose certificate is checked.",
+      "writeOnly": true
+    },
+    "schema": {
+      "type": "string",
+      "title": "Schema",
+      "description": "OpenShop's tables go into a schema of their own, so the database can have other things in it.",
+      "default": "openshop",
+      "maxLength": 40
+    }
+  }
+}

@@ -4,15 +4,17 @@ import { instantToLocal } from '@openshop/pricing';
 import { ApiService, Display, Settings, ZoneChange } from './api.service';
 import { city, fmtLocal } from './discounts/ui';
 import { SecuritySettings } from './security-settings';
+import { ShopSettings } from './shop-settings';
 
 const ZONES: string[] = (() => { try { return [...(Intl as unknown as { supportedValuesOf(k: string): string[] }).supportedValuesOf('timeZone'), 'UTC']; } catch { return ['UTC', 'Europe/Lisbon']; } })();
 
 @Component({
   selector: 'app-settings',
-  imports: [FormsModule, SecuritySettings],
+  imports: [FormsModule, SecuritySettings, ShopSettings],
   template: `
-    <header class="page-h"><div><h1>Settings</h1><p>Shop time and how discounts are shown to customers{{ api.me()?.sudo ? '; security' : '' }}</p></div></header>
+    <header class="page-h"><div><h1>Settings</h1><p>Your shop, its checkout, its time and how discounts are shown{{ api.me()?.sudo ? '; security' : '' }}</p></div></header>
     @if (s(); as st) {
+      <app-shop-settings [s]="st" (changed)="s.set($event)" />
       <section class="card pad block">
         <h3>Shop time zone</h3>
         <p class="hint-top">Offers start and end in this time zone. An offer that ends at midnight in {{ cityOf(st.timezone) }} ends at that moment for every customer in the world.</p>

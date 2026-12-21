@@ -5,6 +5,7 @@
     <aside class="side">
       <a class="brand" routerLink="/"><i></i>OpenShop</a>
       <nav aria-label="Main">
+        @if (hasStart()) { <a routerLink="/start" routerLinkActive="on"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11 12 4l8 7v8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/><path d="M10 20v-6h4v6"/></svg>Start</a> }
         @for (f of main(); track f.id) {
           <a [routerLink]="'/' + f.path" routerLinkActive="on">
             @switch (f.id) {
@@ -15,13 +16,17 @@
               @case ('customers') { <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/></svg> }
               @case ('insights') { <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg> }
               @case ('pages') { <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M8 14h8"/></svg> }
+              @case ('addons') { <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4.5a2.5 2.5 0 0 1 5 0V6h4.5A1.5 1.5 0 0 1 20 7.5V11h-1.5a2.5 2.5 0 0 0 0 5H20v3.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19.5V7.5A1.5 1.5 0 0 1 5.5 6H9z"/></svg> }
               @case ('activity') { <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg> }
             }{{ f.label }}</a>
+        }
+        @for (p of addonScreens(); track p.addon + p.id) {
+          <a [routerLink]="['/addon-screens', p.addon, p.id]" routerLinkActive="on" [title]="'From the addon ' + p.name"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9 9h6v6H9z"/></svg>{{ p.title }}</a>
         }
       </nav>
       <div class="side-foot">
         @for (f of foot(); track f.id) { <a [routerLink]="'/' + f.path" routerLinkActive="on">{{ f.label }}</a> }
-        <a href="/" target="_blank" rel="noopener">View your shop ↗</a>
+        <a [href]="api.me()!.shopUrl || '/shop'" target="_blank" rel="noopener">View your shop ↗</a>
         <div class="who-am-i">{{ api.me()!.name }}{{ api.me()!.sudo ? ' · Owner' : '' }}</div>
         <button (click)="logout()">Sign out</button>
       </div>

@@ -2,11 +2,15 @@ import { Component, ElementRef, computed, effect, inject, signal, viewChild } fr
 import { Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
+import { map, switchMap } from 'rxjs';
 import { PAGE_TEMPLATES, buildDoc, renderPage } from '@openshop/renderer';
-import { ApiService, PageSummary } from './api.service';
+import { ApiService, PageSummary, drawnByTheme, type Themes } from './api.service';
 import { UI } from './config';
+import { SiteStatusBar } from './site-status';
 
 const ESSENTIAL: Record<string, { name: string; text: string }> = {
+  header: { name: 'Header', text: 'The top of every page: your name or logo, links and the cart.' },
+  footer: { name: 'Footer', text: 'The bottom of every page.' },
   product: { name: 'Product page', text: 'Shown for every product. Arrange the photos, name, price and add-to-cart button once.' },
   category: { name: 'Category page', text: 'Lists the products in a category, and the whole shop. Includes search and category links.' },
   search: { name: 'Search results', text: 'What visitors see after they search your shop.' },
@@ -14,12 +18,13 @@ const ESSENTIAL: Record<string, { name: string; text: string }> = {
 
 @Component({
   selector: 'app-pages',
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, SiteStatusBar],
   template: `
     <header class="page-h">
       <div><h1>Pages</h1><p>Design how your shop looks, and choose where each page lives</p></div>
-      <button class="btn primary" (click)="creating.set(!creating())">{{ creating() ? 'Close' : '+ New page' }}</button>
+      <div class="acts-h"><a class="btn" routerLink="/themes">Themes</a><button class="btn primary" (click)="creating.set(!creating())">{{ creating() ? 'Close' : '+ New page' }}</button></div>
     </header>
+    <app-site-status />
 
     @if (creating()) {
       <section class="newpage">
@@ -35,6 +40,8 @@ const ESSENTIAL: Record<string, { name: string; text: string }> = {
         <form (ngSubmit)="add()" class="nform">
           <label class="fld req"><span>Page title</span><input class="inp" name="title" [(ngModel)]="title" (ngModelChange)="autoSlug()" placeholder="e.g. About us" required></label>
           <label class="fld req"><span>Address</span><div class="affix"><b style="font-size:12px">/s/</b><input class="inp" style="padding-left:38px" name="slug" [(ngModel)]="slug" pattern="[a-z0-9\\-]+" placeholder="about-us" required></div></label>
+          <label class="fld"><span>Colours and fonts</span><select class="inp" name="look" [(ngModel)]="look">
+            <option value="shop">Your shop's</option><option value="page">The template's, for this page only</option><option value="all">The template's, for the whole shop</option></select></label>
           <button class="btn primary">Create and open builder</button>
         </form>
         <p class="hint">Name the address <b>home</b> to make this page your front page.</p>
@@ -42,7 +49,7 @@ const ESSENTIAL: Record<string, { name: string; text: string }> = {
       </section>
     }
 
-    <div class="sec-h"><h3>Essential pages</h3><span>Every shop needs these. Design each one once and it's used for all products, categories and searches.</span></div>
+    <div class="sec-h"><h3>Essential pages</h3><span>Design each one once. The cart, the checkout and the account pages use your header, footer, colours and fonts too.</span></div>
     <div class="pgrid">
       @for (p of essential(); track p.id) {
         <article class="pcard">
@@ -50,8 +57,8 @@ const ESSENTIAL: Record<string, { name: string; text: string }> = {
             @if (thumbs()[p.id]) { <iframe tabindex="-1" scrolling="no" [srcdoc]="thumbs()[p.id]" title=""></iframe> }
           </a>
           <div class="pbody">
-            <div class="ptitle"><b>{{ meta(p).name }}</b><span class="pill info">Fixed address</span></div>
-            <p class="pdesc">{{ meta(p).text }}</p>
+            <div class="ptitle"><b>{{ meta(p).name }}</b>@if (byTheme(p.system!); as name) { <span class="pill warn">Drawn by {{ name }}</span> } @else { <span class="pill info">Fixed address</span> }</div>
+            <p class="pdesc">{{ byTheme(p.system!) ? 'Your theme draws this itself. Your design is kept, and used again without the theme.' : meta(p).text }}</p>
             <div class="pact"><a class="btn sm primary" [routerLink]="['/pages', p.id]">Edit design</a></div>
           </div>
         </article>
@@ -95,23 +102,27 @@ export class Pages {
   rowError = signal<Record<string, string>>({});
   error = signal(''); creating = signal(false); armed = signal('');
   editingId = signal<string | null>(null); editSlug = signal('');
-  tpl = signal('ceramics'); slug = ''; title = ''; private lastTitle = '';
-  essential = computed(() => (['product', 'category', 'search'] as const).map((k) => this.items().find((p) => p.system === k)).filter((p): p is PageSummary => !!p));
+  tpl = signal('ceramics'); look: 'shop' | 'page' | 'all' = 'shop'; slug = ''; title = ''; private lastTitle = '';
+  essential = computed(() => (['header', 'footer', 'product', 'category', 'search'] as const).map((k) => this.items().find((p) => p.system === k)).filter((p): p is PageSummary => !!p));
   custom = computed(() => this.items().filter((p) => !p.system));
   templates = computed(() => PAGE_TEMPLATES.map((t) => ({ key: t.key, name: t.name, blurb: t.blurb, html: this.san.bypassSecurityTrustHtml(renderPage(buildDoc(t, t.name))) })));
 
+  private themes = signal<Themes | null>(null);
+  byTheme = (system: string) => drawnByTheme(this.themes(), system);
   constructor() {
     this.load(true);
+    this.api.themes().subscribe({ next: (t) => this.themes.set(t), error: () => {} });
     effect(() => { this.slugInput()?.nativeElement.focus(); });
   }
   load(first = false) {
     this.api.pages().subscribe((p) => {
       this.items.set(p);
-      if (first && !p.some((x) => !x.system)) this.creating.set(true);
-      for (const sp of p.filter((x) => x.system)) {
-        if (this.thumbs()[sp.id]) continue;
-        this.api.page(sp.id).subscribe((full) => this.thumbs.update((t) => ({ ...t, [sp.id]: this.san.bypassSecurityTrustHtml(renderPage({ title: full.title, theme: full.theme, nodes: full.nodes ?? [] }, { sample: true })) })));
-      }
+      if (first && !p.some((x) => !x.system)) { this.creating.set(true); this.look = 'all'; }
+      const todo = p.filter((x) => x.system && !this.thumbs()[x.id]);
+      if (!todo.length) return;
+      this.api.look().subscribe((look) => {
+        for (const sp of todo) this.api.page(sp.id).subscribe((full) => this.thumbs.update((t) => ({ ...t, [sp.id]: this.san.bypassSecurityTrustHtml(renderPage({ title: full.title, theme: { ...(full.theme ?? look.theme), currency: look.currency }, nodes: full.nodes ?? [] }, { sample: true, context: { shopName: look.name } })) })));
+      });
     });
   }
   meta(p: PageSummary) { return ESSENTIAL[p.system!]; }
@@ -123,7 +134,8 @@ export class Pages {
   add() {
     const t = PAGE_TEMPLATES.find((x) => x.key === this.tpl())!;
     const d = buildDoc(t, this.title);
-    this.api.createPage({ slug: this.slug, title: this.title, theme: d.theme, nodes: d.nodes }).subscribe({
+    const create = this.api.createPage({ slug: this.slug, title: this.title, theme: this.look === 'page' ? d.theme : null, nodes: d.nodes });
+    (this.look === 'all' ? create.pipe(switchMap((p) => this.api.saveLook(d.theme!).pipe(map(() => p)))) : create).subscribe({
       next: (p) => this.router.navigate(['/pages', p.id]),
       error: (e) => this.error.set(e.status === 409 ? 'That address is already used by another page.' : e.error?.error ?? 'Could not create the page.'),
     });

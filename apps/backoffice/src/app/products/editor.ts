@@ -1,27 +1,31 @@
 import { ChangeDetectorRef, Component, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import { ApiService, AttributeDef, AttrValue, BundleSpec, Category, Product, ProductInput, ProductSummary } from '../api.service';
+import { ApiService, AttributeDef, AttrValue, BundleSpec, AddonProductFields, Category, Product, ProductInput, ProductSummary } from '../api.service';
 import { ProductPicker } from '../shared/product-picker';
 import { VariantsPanel } from './variants-panel';
 import { VariantDialog } from './variant-dialog';
+import { AddonFieldInput } from '../addons/field';
+import { AddonPanels } from '../addons/panels';
+import { MoneyPipe, currency } from '../money';
 
 interface Comp { productId: string; qty: number; name: string; price: number; available: number; deleted: boolean; active: boolean }
 interface Form {
   name: string; sku: string; price: number | null; stock: number; categoryId: string | null; description: string; images: string[]; active: boolean;
   type: 'simple' | 'bundle'; attributes: Record<string, AttrValue | '' | null>; components: Comp[];
   priceMode: 'sum' | 'manual'; offerScope: 'targeted' | 'all'; showOnComponents: boolean;
+  addonValues: Record<string, Record<string, unknown>>;
 }
 const blank = (): Form => ({
   name: '', sku: '', price: 0, stock: 0, categoryId: null, description: '', images: [], active: true,
-  type: 'simple', attributes: {}, components: [], priceMode: 'sum', offerScope: 'targeted', showOnComponents: true,
+  type: 'simple', attributes: {}, components: [], priceMode: 'sum', offerScope: 'targeted', showOnComponents: true, addonValues: {},
 });
 const cents = (n: number | null | undefined) => Math.round((Number(n) || 0) * 100);
 
 /** The product drawer: details, photos, properties and (for bundles) contents and price. */
 @Component({
   selector: 'app-product-editor',
-  imports: [FormsModule, RouterLink, ProductPicker, VariantsPanel, VariantDialog],
+  imports: [MoneyPipe, FormsModule, RouterLink, ProductPicker, VariantsPanel, VariantDialog, AddonFieldInput, AddonPanels],
   template: `
     <div class="drawer-back" (click)="close()"></div>
     <form class="drawer wide" (ngSubmit)="save()" role="dialog" aria-modal="true" [attr.aria-label]="productId() ? 'Edit product' : 'New product'">
@@ -35,7 +39,7 @@ const cents = (n: number | null | undefined) => Math.round((Number(n) || 0) * 10
         <label class="fld req"><span>Name</span><input class="inp" name="name" [(ngModel)]="f.name" required [placeholder]="f.type === 'bundle' ? 'e.g. Breakfast set' : 'e.g. Linen mug'"></label>
         @if (f.type === 'simple') {
           <div class="fgrid three">
-            <label class="fld req"><span>Price</span><div class="affix"><b>€</b><input class="inp" name="price" type="number" step="0.01" min="0" [(ngModel)]="f.price" required></div></label>
+            <label class="fld req"><span>Price</span><div class="affix"><b>{{ cur() }}</b><input class="inp" name="price" type="number" step="0.01" min="0" [(ngModel)]="f.price" required></div></label>
             <label class="fld req"><span>Stock</span><input class="inp" name="stock" type="number" step="1" min="0" [(ngModel)]="f.stock" required><small>How many you can sell now</small></label>
             <label class="fld"><span>SKU</span><input class="inp mono" name="sku" [(ngModel)]="f.sku" placeholder="Optional" maxlength="64"><small>Your own reference</small></label>
           </div>
@@ -49,7 +53,7 @@ const cents = (n: number | null | undefined) => Math.round((Number(n) || 0) * 10
                   @for (c of f.components; track c.productId; let i = $index) {
                     <tr>
                       <td>{{ c.name }}@if (c.deleted) { <span class="pill bad">deleted</span> } @else if (!c.active) { <span class="pill">hidden</span> }</td>
-                      <td class="num">€{{ c.price.toFixed(2) }}</td>
+                      <td class="num">{{ c.price | money }}</td>
                       <td><input class="inp qty" type="number" min="1" max="99" step="1" [name]="'qty' + i" [(ngModel)]="c.qty" [attr.aria-label]="'Quantity of ' + c.name"></td>
                       <td class="num">{{ c.available }}</td>
                       <td><button type="button" class="btn sm ghost" (click)="removeComp(i)" [attr.aria-label]="'Remove ' + c.name">✕</button></td>
@@ -63,18 +67,18 @@ const cents = (n: number | null | undefined) => Math.round((Number(n) || 0) * 10
 
             <h3 class="mt2">Price</h3>
             <div class="fgrid">
-              <label class="fld req"><span>Bundle price</span><div class="affix"><b>€</b>
+              <label class="fld req"><span>Bundle price</span><div class="affix"><b>{{ cur() }}</b>
                 <input class="inp" name="bprice" type="number" step="0.01" min="0" [ngModel]="f.priceMode === 'sum' ? sum() / 100 : f.price" (ngModelChange)="setManual($event)" required></div>
                 @if (f.priceMode === 'sum') { <small><span class="tag">Sum of products</span> Updates when a product's price changes.</small> }
               </label>
               <label class="fld"><span>SKU</span><input class="inp mono" name="sku" [(ngModel)]="f.sku" placeholder="Optional" maxlength="64"></label>
             </div>
             @if (f.priceMode === 'manual') {
-              <p class="note-box">Original price €{{ (sum() / 100).toFixed(2) }} · your price €{{ (+(f.price ?? 0)).toFixed(2) }} = <b>{{ percent() }}%</b> of it ({{ savingText() }})
+              <p class="note-box">Original price {{ (sum() / 100) | money }} · your price {{ (+(f.price ?? 0)) | money }} = <b>{{ percent() }}%</b> of it ({{ savingText() }})
                 <button type="button" class="btn sm" (click)="resetPrice()">Reset to sum</button></p>
               @for (w of priceWarnings(); track w) { <p class="warn-box">{{ w }}</p> }
             }
-            <label class="sw"><span><b>Shop-wide and category offers also apply</b><small>Off: only offers made for this bundle apply (a bundle is usually already a deal). It still counts towards order minimums such as "orders over €100".</small></span><input type="checkbox" name="offerScope" [ngModel]="f.offerScope === 'all'" (ngModelChange)="f.offerScope = $event ? 'all' : 'targeted'"><i></i></label>
+            <label class="sw"><span><b>Shop-wide and category offers also apply</b><small>Off: only offers made for this bundle apply (a bundle is usually already a deal). It still counts towards order minimums such as "orders over 100".</small></span><input type="checkbox" name="offerScope" [ngModel]="f.offerScope === 'all'" (ngModelChange)="f.offerScope = $event ? 'all' : 'targeted'"><i></i></label>
             <label class="sw"><span><b>Show on its products' pages</b><small>"As seen in these bundles" on the pages of the products inside</small></span><input type="checkbox" name="showOn" [(ngModel)]="f.showOnComponents"><i></i></label>
             @if (productId()) { <p><a class="btn sm" [routerLink]="['/discounts/new']" [queryParams]="{ product: productId() }">Create an offer for this bundle</a></p> }
           </section>
@@ -120,6 +124,15 @@ const cents = (n: number | null | undefined) => Math.round((Number(n) || 0) * 10
             <small class="hint"><a routerLink="/products/properties" (click)="close()">Manage properties</a></small>
           </fieldset>
         }
+        @for (a of addonFields(); track a.addon) {
+          <fieldset class="props">
+            <legend>{{ a.name }}</legend>
+            @for (x of a.fields; track x.key) {
+              @if (x.editable) { <app-addon-field [f]="x" [tri]="true" [name]="a.addon + '.' + x.key" [error]="issues()['addonValues.' + a.addon + '.' + x.key] ?? ''" [value]="f.addonValues[a.addon]?.[x.key]" (valueChange)="setAddonValue(a.addon, x.key, $event)" /> }
+              @else if (f.addonValues[a.addon]?.[x.key] !== undefined) { <p class="hint-top">{{ x.title }}: <b>{{ f.addonValues[a.addon][x.key] }}</b></p> }
+            }
+          </fieldset>
+        }
         @if (productId() && f.type === 'simple') {
           <fieldset class="props">
             <legend>Variants</legend>
@@ -132,6 +145,7 @@ const cents = (n: number | null | undefined) => Math.round((Number(n) || 0) * 10
           </fieldset>
         }
         <label class="sw"><span><b>Visible in the shop</b><small>Turn off to hide it. Hidden products can be deleted.</small></span><input type="checkbox" name="active" [(ngModel)]="f.active"><i></i></label>
+        @if (productId(); as id) { <app-addon-panels on="product" [recordId]="id" (changed)="refreshAddonValues()" /> }
         @if (error()) { <div class="alert" role="alert">{{ error() }}</div> }
       </div>
       <div class="drawer-f"><button type="button" class="btn" (click)="close()">Cancel</button><button class="btn primary" [disabled]="saving()">{{ saving() ? 'Saving…' : productId() ? 'Save changes' : f.type === 'bundle' ? 'Create bundle' : 'Create product' }}</button></div>
@@ -140,6 +154,7 @@ const cents = (n: number | null | undefined) => Math.round((Number(n) || 0) * 10
     @if (linking()) { <app-variant-dialog [productIds]="[productId()!]" (closed)="linking.set(false)" (saved)="linking.set(false); refreshVariant()" /> }`,
 })
 export class ProductEditor {
+  cur = currency;
   private api = inject(ApiService);
   private cdr = inject(ChangeDetectorRef);
   productId = input<string | null>(null);
@@ -151,7 +166,7 @@ export class ProductEditor {
   variantGroupId = signal<string | null>(null);
   linking = signal(false);
   f: Form = blank();
-  defs = signal<AttributeDef[]>([]);
+  defs = signal<AttributeDef[]>([]); addonFields = signal<AddonProductFields[]>([]); issues = signal<Record<string, string>>({});
   uploadMaxMb = signal(5);
   loading = signal(true); saving = signal(false); error = signal('');
   private version: number | undefined;
@@ -173,7 +188,9 @@ export class ProductEditor {
 
   private load(id: string | null) {
     this.loading.set(true); this.error.set('');
+    this.issues.set({});
     this.api.attributes().subscribe((d) => this.defs.set(d));
+    this.api.productAddonFields().subscribe({ next: (a) => this.addonFields.set(a.filter((x) => x.fields.length)), error: () => undefined });
     if (!id) { this.f = blank(); this.version = undefined; this.variantGroupId.set(null); this.loading.set(false); return; }
     this.api.product(id).subscribe({
       next: (p) => this.fill(p),
@@ -187,6 +204,19 @@ export class ProductEditor {
     if (id) this.api.product(id).subscribe((p) => { this.version = p.version; this.variantGroupId.set(p.variantGroupId ?? null); });
   }
 
+  setAddonValue(addon: string, key: string, v: unknown) { this.f.addonValues = { ...this.f.addonValues, [addon]: { ...this.f.addonValues[addon], [key]: v } }; }
+  /** An addon's panel changed something on the product: take its values and the version, keep the rest of the form. */
+  refreshAddonValues() {
+    const id = this.productId();
+    if (id) this.api.product(id).subscribe((p) => { this.version = p.version; this.f.addonValues = structuredClone(p.addonValues ?? {}); this.cdr.markForCheck(); });
+  }
+  /** Only what staff may edit is sent; empty removes a value. */
+  private addonBody() {
+    const out: Record<string, Record<string, unknown>> = {};
+    for (const a of this.addonFields()) for (const x of a.fields) if (x.editable && Object.hasOwn(this.f.addonValues[a.addon] ?? {}, x.key)) { const v = this.f.addonValues[a.addon][x.key]; (out[a.addon] ??= {})[x.key] = v === undefined || v === '' ? null : v; }
+    return Object.keys(out).length ? { addonValues: out } : {};
+  }
+
   private fill(p: Product) {
     this.version = p.version;
     this.variantGroupId.set(p.variantGroupId ?? null);
@@ -194,7 +224,7 @@ export class ProductEditor {
     this.f = {
       name: p.name, sku: p.sku ?? '', price: p.price, stock: p.stock, categoryId: p.categoryId ?? null, description: p.description ?? '', images: [...(p.images ?? [])],
       active: p.active, type: p.type ?? 'simple', attributes: { ...(p.attributes ?? {}) }, components: [],
-      priceMode: b?.priceMode ?? 'sum', offerScope: b?.offerScope ?? 'targeted', showOnComponents: b?.showOnComponents ?? true,
+      priceMode: b?.priceMode ?? 'sum', offerScope: b?.offerScope ?? 'targeted', showOnComponents: b?.showOnComponents ?? true, addonValues: structuredClone(p.addonValues ?? {}),
     };
     if (b?.components.length) {
       this.api.lookupProducts(b.components.map((c) => c.productId)).subscribe((r) => {
@@ -252,7 +282,7 @@ export class ProductEditor {
     }
     const base: ProductInput = {
       name: this.f.name, sku: this.f.sku.trim() || null, categoryId: this.f.categoryId, description: this.f.description, images: this.f.images,
-      active: this.f.active, type: this.f.type, attributes: attrs,
+      active: this.f.active, type: this.f.type, attributes: attrs, ...this.addonBody(),
     };
     if (this.f.type === 'simple') return { ...base, price: Number(this.f.price), stock: Math.round(Number(this.f.stock) || 0) };
     const bundle: BundleSpec = { components: this.f.components.map((c) => ({ productId: c.productId, qty: Math.round(Number(c.qty) || 1) })), priceMode: this.f.priceMode, offerScope: this.f.offerScope, showOnComponents: this.f.showOnComponents };
@@ -262,13 +292,15 @@ export class ProductEditor {
   save() {
     if (this.f.type === 'bundle' && this.f.priceMode === 'manual' && cents(this.f.price) === 0 && !confirm('The bundle price is 0. Save it as free?')) return;
     const id = this.productId();
-    this.saving.set(true); this.error.set('');
+    this.saving.set(true); this.error.set(''); this.issues.set({});
     (id ? this.api.updateProduct(id, { ...this.body(), version: this.version }) : this.api.createProduct(this.body())).subscribe({
       next: (p) => { this.saving.set(false); this.saved.emit(p); },
       error: (e) => {
         this.saving.set(false);
         const fields = (e.error?.fields ?? []) as { field: string; message: string }[];
-        this.error.set(fields.length ? fields.map((x) => `${x.field.replace(/^attributes\./, '')}: ${x.message}`).join(' · ') : e.error?.message ?? e.error?.error ?? 'Could not save. Check the fields and try again.');
+        this.issues.set(Object.fromEntries(fields.map((x) => [x.field, x.message])));
+        const titleOf = (field: string) => { const m = /^addonValues\.([a-z0-9]+\.[a-z0-9]+)\.(.+)$/.exec(field), a = m && this.addonFields().find((x) => x.addon === m[1]); return a ? `${a.name}, ${a.fields.find((x) => x.key === m[2])?.title ?? m[2]}` : field.replace(/^attributes\./, ''); };
+        this.error.set(fields.length ? fields.map((x) => `${titleOf(x.field)}: ${x.message}`).join(' · ') : e.error?.message ?? e.error?.error ?? 'Could not save. Check the fields and try again.');
       },
     });
   }

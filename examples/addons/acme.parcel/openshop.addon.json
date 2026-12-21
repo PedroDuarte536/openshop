@@ -1,0 +1,128 @@
+{
+  "$schema": "../../../packages/addons/openshop.addon.schema.json",
+  "manifestVersion": 1,
+  "id": "acme.parcel",
+  "type": "extension",
+  "name": "Acme Parcel",
+  "description": "Asks customers how they want their order delivered, with prices from Acme (the pretend carrier in examples/demo-carrier), hands every new order to Acme, and shows its shipments in the backoffice.",
+  "version": "1.0.0",
+  "developer": {
+    "name": "Acme",
+    "url": "https://acme.example"
+  },
+  "license": "MIT",
+  "openshop": "^0.2.3",
+  "capabilities": {
+    "network": [
+      "localhost:4010"
+    ],
+    "data": [
+      "orders.read",
+      "products.read",
+      "carts.read"
+    ],
+    "checkout": [
+      "steps",
+      "charges"
+    ],
+    "backoffice": [
+      "screens"
+    ]
+  },
+  "main": "index.js",
+  "settings": "settings.schema.json",
+  "events": [
+    "order.placed",
+    "order.status_changed",
+    "time.hourly"
+  ],
+  "checkout": {
+    "steps": [
+      {
+        "id": "delivery",
+        "title": "Delivery",
+        "after": "address"
+      }
+    ],
+    "charges": [
+      {
+        "kind": "delivery",
+        "title": "Delivery",
+        "options": [
+          {
+            "id": "standard",
+            "title": "Standard"
+          },
+          {
+            "id": "express",
+            "title": "Express"
+          }
+        ]
+      }
+    ]
+  },
+  "storage": {
+    "collections": {
+      "shipments": {
+        "indexes": [
+          {
+            "fields": [
+              "state"
+            ]
+          }
+        ]
+      }
+    },
+    "fields": {
+      "order": {
+        "shipmentId": {
+          "type": "string",
+          "title": "Shipment",
+          "index": true
+        },
+        "state": {
+          "type": "string",
+          "title": "State"
+        }
+      },
+      "product": {
+        "weight": {
+          "type": "integer",
+          "title": "Weight (g)",
+          "description": "With packaging. Used for shipments.",
+          "minimum": 1,
+          "editable": true
+        }
+      }
+    }
+  },
+  "backoffice": {
+    "folder": "ui",
+    "screens": [
+      {
+        "id": "shipments",
+        "title": "Shipments",
+        "file": "ui/shipments.html",
+        "permission": "orders.view",
+        "actions": [
+          "listShipments",
+          "trackAll"
+        ]
+      }
+    ],
+    "panels": [
+      {
+        "id": "delivery",
+        "title": "Delivery",
+        "file": "ui/delivery.html",
+        "on": "order",
+        "permission": "orders.fulfil",
+        "actions": [
+          "delivery",
+          "createShipment",
+          "cancelShipment"
+        ]
+      }
+    ]
+  }
+}

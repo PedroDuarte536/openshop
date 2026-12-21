@@ -6,8 +6,9 @@
 // timestamps, so every number in Insights is computed exactly as for real orders. Safe to re-run: it only runs once.
 
 import { randomUUID } from "node:crypto";
-import { SqliteDataStore, MongoDataStore } from "@openshop/db";
 import { normalizeCode } from "@openshop/pricing";
+import { addonConfig } from "../apps/api/src/addons/config.ts";
+import { createDatabase } from "../apps/api/src/database/database.ts";
 import { openDb, type Product } from "../apps/api/src/types.ts";
 import { createPricingService, priceItems } from "../apps/api/src/pricing-service.ts";
 import { placeOrder, setOrderStatus, OrderError } from "../apps/api/src/orders.ts";
@@ -15,7 +16,7 @@ import { recordChoiceShown } from "../apps/api/src/insights.ts";
 import { activeProfiles } from "../apps/api/src/accounts.ts";
 import { getSettings, forgetSettings } from "../apps/api/src/settings.ts";
 
-const store = process.env.MONGO_URL ? new MongoDataStore(process.env.MONGO_URL) : new SqliteDataStore(process.env.DB_PATH ?? "openshop.db");
+const database = createDatabase(addonConfig()), store = await database.open();
 const db = openDb(store);
 const pricing = createPricingService(db);
 
@@ -68,7 +69,7 @@ async function main() {
         // Marta's followers: many pick her code even when the automatic offers are cheaper.
         const q = await priceItems(db, pricing, { items: lines, codes, now: at });
         if (q.result.scenarios.length) {
-          await recordChoiceShown(db, cartId, q.result, "MARTA10", at);
+          await recordChoiceShown(db, cartId, q.result, at);
           if (rnd() < 0.22) { shownOnly++; continue; } // saw the choice, didn't order
           const codeIsWorse = q.result.scenarios.find((s) => s.key === "code")!.best === false;
           scenario = codeIsWorse ? (rnd() < 0.5 ? "code" : "automatic") : (rnd() < 0.1 ? "automatic" : "code");
@@ -79,7 +80,7 @@ async function main() {
         codes = ["WELCOME10"];
         const q = await priceItems(db, pricing, { items: lines, codes, email: who.email, now: at });
         if (q.result.scenarios.length) {
-          await recordChoiceShown(db, cartId, q.result, "WELCOME10", at);
+          await recordChoiceShown(db, cartId, q.result, at);
           scenario = rnd() < 0.12 ? (q.result.scenarios.find((s) => !s.best)!.key) : null;
         }
       }
@@ -107,4 +108,5 @@ async function main() {
 }
 
 await main();
+await database.close();
 await store.close();

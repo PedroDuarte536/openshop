@@ -3,7 +3,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { LAYOUTS, SECTION_TEMPLATES, WIDGETS, iconSvg, renderPage } from '@openshop/renderer';
 import type { Node, WidgetType } from '@openshop/renderer';
-import { BuilderStore, NAMES, snippet } from './store';
+import { BuilderStore, snippet } from './store';
 
 @Component({
   selector: 'os-palette',
@@ -41,6 +41,18 @@ import { BuilderStore, NAMES, snippet } from './store';
               }
             </div>
           </section>
+          @if (store.blocks().length) { <section class="grp">
+            <h4>From addons <small>you see them in the shop</small></h4>
+            <div class="tiles">
+              @for (b of store.blocks(); track b.id) {
+                <button class="tile shop" draggable="true" (dragstart)="dragWidget($event, 'addonBlock', { block: b.id, settings: {} })" (click)="store.addWidget('addonBlock', { block: b.id, settings: {} })" [title]="b.description ?? b.addon">
+                  <span class="ti" [innerHTML]="svg('package')"></span>
+                  <b>{{ b.title }}</b>
+                  <small>{{ b.addon }}</small>
+                </button>
+              }
+            </div>
+          </section> }
           <section class="grp">
             <h4>Rows <small>pick a column layout</small></h4>
             <div class="rows">
@@ -96,7 +108,7 @@ export class Palette {
   private san = inject(DomSanitizer);
   tab = signal<'add' | 'sections' | 'layers'>('add');
   basic = WIDGETS.filter((w) => w.group === 'basic'); shop = WIDGETS.filter((w) => w.group === 'shop'); layouts = LAYOUTS; snip = snippet;
-  nm(n: Node) { return NAMES[n.type]; }
+  nm(n: Node) { return this.store.nameOf(n); }
   private cache = new Map<string, SafeHtml>();
   /** Live previews rendered by the real renderer, so thumbnails always match what ships. */
   private theme = computed(() => this.store.doc().theme, { equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
@@ -106,9 +118,9 @@ export class Palette {
   });
   svg(k: string): SafeHtml { let s = this.cache.get(k); if (!s) { s = this.san.bypassSecurityTrustHtml(iconSvg(k as any)); this.cache.set(k, s); } return s; }
 
-  dragWidget(e: DragEvent, type: WidgetType) {
+  dragWidget(e: DragEvent, type: WidgetType, props?: Record<string, unknown>) {
     e.dataTransfer!.effectAllowed = 'copyMove';
-    e.dataTransfer!.setData('application/x-os-widget', JSON.stringify({ type }));
+    e.dataTransfer!.setData('application/x-os-widget', JSON.stringify({ type, ...(props ? { props } : {}) }));
   }
   dragSection(e: DragEvent, item: object) {
     e.dataTransfer!.effectAllowed = 'copyMove';

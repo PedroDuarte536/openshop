@@ -1,0 +1,11 @@
+---
+// A widget of the page builder, filled with the data of this page: <Widget type="addToCart" label="Buy" />. Its other
+// attributes are what the page builder's panel for it has. productGrid also takes `products`.
+import { renderWidget } from "@openshop/renderer";
+import Marked from "../components/Marked.astro";
+import { contextOf } from "../lib/context.ts";
+const { type, products, ...props } = Astro.props as { type: any; products?: any[] } & Record<string, unknown>;
+const { page } = Astro.locals, id = `w${(Astro.locals.widgets = (Astro.locals.widgets ?? 0) + 1)}`;
+const html = renderWidget(type, products ? { limit: 48, ...props, source: "catalogue" } : props, { id, theme: page.theme ?? page.shop.theme, context: contextOf(page), products: () => products ?? [], marks: true });
+---
+<Marked {html} nodes={[]} />

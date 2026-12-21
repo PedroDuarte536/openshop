@@ -7,7 +7,7 @@ const node = (type: NodeType, props: Record<string, unknown> = {}, style: Style 
   ({ id: uid(), type, props, style, ...(children ? { children } : {}) });
 const w = (type: WidgetType, props: Record<string, unknown> = {}, style: Style = {}) => node(type, props, style);
 const col = (span: number, children: Node[], style: Style = {}) => node("column", {}, { span, ...style }, children);
-const sec = (cols: Node[], style: Style = {}, props: Record<string, unknown> = {}) => node("section", props, style, cols);
+const sec = (cols: Node[], style: Style = {}, props: Record<string, unknown> = {}, mobile?: Style): Node => ({ ...node("section", props, style, cols), ...(mobile ? { responsive: { mobile } } : {}) });
 
 /** Deep-copies a subtree with brand new ids (used for duplicate and for inserting templates). */
 export function cloneWithNewIds(n: Node): Node {
@@ -41,6 +41,8 @@ export const WIDGETS: { type: WidgetType; label: string; icon: IconKey; hint: st
   { type: "productSpecs", label: "Product details", icon: "package", hint: "The product's properties", group: "shop" },
   { type: "productVariants", label: "Variants", icon: "star", hint: "Choose colour, size…", group: "shop" },
   { type: "bundleContents", label: "Bundle contents", icon: "gift", hint: "What's in a bundle", group: "shop" },
+  { type: "shopName", label: "Logo", icon: "star", hint: "Your shop's name or logo", group: "shop" },
+  { type: "cartLink", label: "Cart link", icon: "cart", hint: "Shows how much is in the cart", group: "shop" },
   { type: "productBundles", label: "In bundles", icon: "heart", hint: "Bundles with this product", group: "shop" },
 ];
 
@@ -57,6 +59,7 @@ export function newWidget(type: WidgetType): Node {
     case "gallery": return w("gallery", { cols: 3, ratio: "1/1", items: (["aurora", "sunset", "ocean"] as ArtKey[]).map((art) => ({ art })) });
     case "productGrid": return w("productGrid", { limit: 4, cols: 4 });
     case "divider": return w("divider");
+    case "addonBlock": return w("addonBlock");
     case "spacer": return w("spacer", {}, { minH: 48 });
     case "productTitle": return w("productTitle", { level: 1 });
     case "productPrice": return w("productPrice");
@@ -70,6 +73,8 @@ export function newWidget(type: WidgetType): Node {
     case "searchFilters": return w("searchFilters", { layout: "sidebar", price: true, availability: true, category: true, maxValues: 8, heading: "Filter" });
     case "resultsBar": return w("resultsBar", { showCount: true, sort: true });
     case "productSpecs": return w("productSpecs", { heading: "Details" });
+    case "shopName": return w("shopName");
+    case "cartLink": return w("cartLink");
     case "productVariants": return w("productVariants", { swatches: true, showSoldOut: true, disabledStyle: "faded" });
     case "bundleContents": return w("bundleContents", { heading: "What's in the set", images: true });
     case "productBundles": return w("productBundles", { heading: "As seen in these bundles", limit: 4, cols: 4 });
@@ -82,16 +87,15 @@ export const LAYOUTS: { label: string; spans: number[] }[] = [
 ];
 export const newSection = (spans: number[]): Node => sec(spans.map((s) => col(s, [])), { padT: 72, padB: 72 });
 
-const BRAND = "Maison Dune";
 const btn = (label: string, href: string, variant = "solid", size = "md") => w("button", { label, href, variant, size });
 
 export interface SectionTemplate { key: string; name: string; build: () => Node }
 
 export const SECTION_TEMPLATES: SectionTemplate[] = [
   { key: "header", name: "Header", build: () => sec([
-      col(4, [w("heading", { text: BRAND, level: 4 }, { weight: 800, size: 22 })], { valign: "center" }),
-      col(8, [btn("Shop", "/shop", "ghost", "sm"), btn("Search", "/search", "ghost", "sm"), btn("Cart", "/shop/cart", "ghost", "sm"), btn("Visit the studio", "#", "solid", "sm")], { dir: "row", align: "right", gap: 6 }),
-    ], { padT: 18, padB: 18 }) },
+      col(4, [w("shopName")], { valign: "center" }),
+      col(8, [btn("Shop", "/shop", "ghost", "sm"), btn("Search", "/search", "ghost", "sm"), btn("Account", "/shop/account", "ghost", "sm"), w("cartLink")], { dir: "row", align: "right", gap: 6 }),
+    ], { padT: 18, padB: 18 }, {}, { padT: 12, padB: 12, gap: 6 }) },
   { key: "hero-split", name: "Hero, split", build: () => sec([
       col(7, [
         w("heading", { text: "Hand-glazed ceramics for slow mornings.", level: 1 }, { size: 80, anim: "rise" }),
@@ -149,9 +153,8 @@ export const SECTION_TEMPLATES: SectionTemplate[] = [
       col(4, [w("button", { label: "Browse the shop", href: "/shop", variant: "solid", size: "lg" })], { valign: "center", align: "right" }),
     ], { bg: { kind: "color", color: "var(--primary)" }, padT: 76, padB: 76 }) },
   { key: "footer", name: "Footer", build: () => sec([
-      col(6, [w("heading", { text: BRAND, level: 4 }, { weight: 800, size: 22 }), w("text", { text: "Ceramics made by hand in Lisbon." })], { gap: 8 }),
-      col(6, [btn("Shop", "/shop", "ghost", "sm"), btn("Cart", "/shop/cart", "ghost", "sm"), btn("Contact", "#", "ghost", "sm")], { dir: "row", align: "right" }),
-      col(12, [w("divider"), w("text", { text: "© 2026 Maison Dune. All rights reserved." }, { size: 14 })], { gap: 18 }),
+      col(6, [w("shopName")], { valign: "center" }),
+      col(6, [btn("Shop", "/shop", "ghost", "sm"), btn("Search", "/search", "ghost", "sm"), btn("Account", "/shop/account", "ghost", "sm")], { dir: "row", align: "right" }),
     ], { bg: { kind: "color", color: "#12141C" }, padT: 56, padB: 40 }) },
 ];
 
@@ -159,43 +162,38 @@ export interface PageTemplate { key: string; name: string; blurb: string; theme:
 const pick = (...keys: string[]) => keys.map((k) => SECTION_TEMPLATES.find((t) => t.key === k)!.build());
 
 export const PAGE_TEMPLATES: PageTemplate[] = [
-  { key: "ceramics", name: "Ceramics shop", blurb: "Warm, editorial home page", theme: THEMES.moss.theme, build: () => pick("header", "hero-split", "features", "products", "split", "testimonials", "cta", "footer") },
-  { key: "drop", name: "Product drop", blurb: "Dark, bold launch page", theme: THEMES.plum.theme, build: () => pick("header", "hero-cover", "stats", "products", "faq", "cta", "footer") },
+  { key: "ceramics", name: "Ceramics shop", blurb: "Warm, editorial home page", theme: THEMES.moss.theme, build: () => pick("hero-split", "features", "products", "split", "testimonials", "cta") },
+  { key: "drop", name: "Product drop", blurb: "Dark, bold launch page", theme: THEMES.plum.theme, build: () => pick("hero-cover", "stats", "products", "faq", "cta") },
   { key: "blank", name: "Blank", blurb: "Start from nothing", theme: THEMES.cobalt.theme, build: () => [newSection([12])] },
 ];
 
-export interface SystemPage { key: "product" | "category" | "search"; name: string; blurb: string; build: () => Node[] }
-const hdr = () => SECTION_TEMPLATES.find((t) => t.key === "header")!.build();
-const ftr = () => SECTION_TEMPLATES.find((t) => t.key === "footer")!.build();
+export type SystemKey = "header" | "footer" | "product" | "category" | "search";
+export interface SystemPage { key: SystemKey; name: string; blurb: string; build: () => Node[] }
 const results = (limit = 24) => sec([
   col(3, [w("searchFilters", { layout: "sidebar", price: true, availability: true, category: true, maxValues: 8, heading: "Filter" })]),
   col(9, [w("resultsBar", { showCount: true, sort: true }), w("productGrid", { source: "results", limit, cols: 3, paginate: true })], { gap: 18 }),
 ], { padT: 24 });
 
-/** The pages every shop needs. They are designed once and reused for every product, category and search. */
+/** What every shop needs, designed once: the top and bottom of every page, and how each product, category and search is shown. */
 export const SYSTEM_PAGES: SystemPage[] = [
+  { key: "header", name: "Header", blurb: "The top of every page", build: () => pick("header") },
+  { key: "footer", name: "Footer", blurb: "The bottom of every page", build: () => pick("footer") },
   { key: "product", name: "Product page", blurb: "How every product is shown", build: () => [
-      hdr(),
       sec([
         col(6, [w("productGallery", { ratio: "4/5" })]),
         col(6, [w("productTitle", { level: 1 }, { size: 52 }), w("productPrice"), w("productOffers", { heading: "Offers" }), w("productVariants", { swatches: true, showSoldOut: true, disabledStyle: "faded" }), w("productDescription", {}, { size: 18 }), w("addToCart"), w("bundleContents", { heading: "What's in the set", images: true }), w("productSpecs", { heading: "Details" })], { valign: "center", gap: 22 }),
       ], { padT: 56, padB: 72 }),
       sec([col(12, [w("productBundles", { heading: "As seen in these bundles", limit: 4, cols: 4 })])], { padT: 8, padB: 24 }),
       sec([col(12, [w("heading", { text: "You may also like", level: 3 })]), col(12, [w("productGrid", { limit: 4, cols: 4 })])], { bg: { kind: "color", color: "var(--surface)" }, padT: 64, padB: 72 }),
-      ftr(),
   ] },
   { key: "category", name: "Category page", blurb: "How a category or the whole shop is listed", build: () => [
-      hdr(),
       sec([col(7, [w("dynamicTitle", { source: "category", level: 1 }, { size: 60 })], { valign: "center" }), col(5, [w("searchBox")], { valign: "center" })], { padT: 56, padB: 8 }),
       sec([col(12, [w("categoryNav")])], { padT: 16, padB: 8 }),
       results(),
-      ftr(),
   ] },
   { key: "search", name: "Search results", blurb: "What people see after searching", build: () => [
-      hdr(),
       sec([col(12, [w("dynamicTitle", { source: "search", level: 1 }, { size: 56 }), w("searchBox")], { gap: 20 })], { padT: 56, padB: 8 }),
       results(),
-      ftr(),
   ] },
 ];
 

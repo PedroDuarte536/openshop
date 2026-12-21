@@ -38,7 +38,7 @@ export function describe(e: ActivityItem): string {
     case 'page_denied': return `Was refused ${e.path} (needs ${perm(e.permission)})`;
     case 'api_denied': return `Request refused: ${e.method} ${e.path} (needs ${perm(e.permission)})${e.count && e.count > 1 ? ` ×${e.count}` : ''}`;
     case 'api_unauthenticated': return `Request without a valid session (${reason(e.reason)}): ${e.method} ${e.path}${e.count && e.count > 1 ? ` ×${e.count}` : ''}`;
-    case 'change': return `${e.action} ${e.entity}${e.entityId && e.entity !== 'security-settings' ? ` ${e.entityId.slice(0, 8)}` : ''}`;
+    case 'change': return `${e.action} ${e.entity}${e.entityId && e.entity !== 'security-settings' ? ` ${e.entity === 'addon' || e.entity === 'database' ? e.entityId : e.entityId.slice(0, 8)}` : ''}`;
     case 'dropped': return `${e.count} more events in this minute were not stored (flood protection)`;
   }
 }

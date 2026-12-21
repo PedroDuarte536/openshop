@@ -217,6 +217,9 @@ describe('BuilderStore', () => {
     expect(JSON.stringify(store.doc())).toBe(before);
     store.replaceAll({ primary: '#00FF00' }, [newSection([12])]);
     expect(store.doc().nodes.length).toBe(1);
+    expect(store.doc().theme.primary).toBe('#FF0000');
+    store.setOwnLook(true);
+    store.replaceAll({ primary: '#00FF00' }, [newSection([12])]);
     expect(store.doc().theme.primary).toBe('#00FF00');
   });
 

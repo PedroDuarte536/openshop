@@ -30,8 +30,6 @@ export function loadConfig(vars: Record<string, string | undefined> = process.en
     http: {
       /** JSON request bodies (everything except uploads and imports). [env HTTP_BODY_LIMIT_KB] */
       bodyLimitBytes: env("HTTP_BODY_LIMIT_KB", 1024, 64, 10 * 1024) * KB,
-      /** Storefront HTML forms (cart, checkout, account). */
-      formBodyLimitBytes: 64 * KB,
     },
     uploads: {
       /** Largest image upload (also the largest image file an import may copy). [env UPLOAD_MAX_MB] */
@@ -127,6 +125,93 @@ export function loadConfig(vars: Record<string, string | undefined> = process.en
       maxProperties: 200, maxOptionsPerProperty: 500, maxTextValueLength: 200, maxMultiValues: 20,
       bundle: { minComponents: 2, maxComponents: 20, maxQty: 99 },
       variants: { maxDifferentiators: 5, maxMembers: 100 },
+    },
+    addons: {
+      /** Largest addon zip. [env ADDON_MAX_MB] */
+      maxZipBytes: env("ADDON_MAX_MB", 20, 1, 200) * MB,
+      /** An addon's own files once unpacked (its npm dependencies aren't counted here). */
+      maxUnpackedBytes: 200 * MB, maxFiles: 5000, maxPathLength: 240, maxManifestBytes: 256 * KB,
+      /** npm packages one addon may bring in, and how long npm may take to fetch them or to look for known problems. */
+      maxDependencies: 500, maxLockfileBytes: 10 * MB, npmInstallMs: 5 * MINUTE, npmAuditMs: 20 * SECOND,
+      /** One install, upgrade or removal at a time: a lock that a crashed one gives up after this long. */
+      lockTtlMs: 10 * MINUTE,
+      runtime: {
+        /** Each running addon is a process of its own with at most this much memory. [env ADDON_MEMORY_MB] */
+        memoryMb: env("ADDON_MEMORY_MB", 128, 32, 4096),
+        /** Everything the process holds (its code and raw buffers included); checked this often while it works (Linux). */
+        maxResidentMb: env("ADDON_MEMORY_MB", 128, 32, 4096) * 2 + 128, memoryCheckMs: SECOND,
+        /** How long an addon may take to start, and for its hooks (installing, upgrading…), its settings check and one event. */
+        startMs: 15 * SECOND, hookMs: 2 * MINUTE, configureMs: 30 * SECOND, eventMs: MINUTE,
+        /** And for what someone is waiting for on one of its backoffice pages; the largest answer it may give. */
+        actionMs: 30 * SECOND, maxAnswerBytes: 5 * MB,
+        /** How many records one press of an addon's button may be for. */
+        maxSelected: 200,
+        /** The same for its blocks in the shop, where every visitor can ask. */
+        shopActionMs: 10 * SECOND, maxShopAnswerBytes: 200 * KB, shopRateBurst: 60, shopRatePerSecond: 2,
+        /** After a timeout: an addon that doesn't even answer this quickly is stuck, and ended. */
+        pingMs: 2 * SECOND,
+        /** An addon that has nothing to do is stopped; it starts again when it is needed. */
+        idleMs: 5 * MINUTE,
+        /** This many crashes within the window and it stays off until the owner starts it again. */
+        maxCrashes: 5, crashWindowMs: 10 * MINUTE,
+        /** Its requests to other servers. */
+        fetchMs: 15 * SECOND, maxFetchMs: 30 * SECOND, maxRequestBytes: 5 * MB, maxResponseBytes: 5 * MB,
+        /** Its own data: the size of one document, results per search, steps per batch. */
+        maxDocBytes: 256 * KB, findLimit: 100, maxFindLimit: 1000, maxBatch: 100,
+        maxShopFindLimit: 200,
+      },
+      events: {
+        /** How often to look for events that are due (new ones are handed over at once), and how many run at a time per addon. */
+        pollMs: 5 * SECOND, concurrency: 4,
+        /** Waits between attempts. After the last one the event is kept as failed until the owner tries again. */
+        retryMs: [10 * SECOND, 30 * SECOND, 2 * MINUTE, 10 * MINUTE, HOUR, 3 * HOUR, 8 * HOUR],
+        keepDoneMs: 7 * DAY, keepFailedMs: 30 * DAY,
+        /** Product changes are collected this long and handed over together, at most this many per event. */
+        productWindowMs: SECOND, productsPerEvent: 200,
+      },
+      log: { keep: 500, perMinute: 120, maxLength: 2000 },
+    },
+    site: {
+      /** Changes that come together are published together; changed stock can wait longer. */
+      debounceMs: 150, stockMs: 10 * SECOND, retryMs: MINUTE,
+      /** How often to look for changes made by other server processes. */
+      pollMs: 5 * SECOND,
+      compileMs: 3 * MINUTE, drawAtOnce: 8,
+      /** How long saving a page waits until visitors can see it. */
+      settleMs: 15 * SECOND,
+      lockWaitMs: 200, lockStaleMs: 20 * SECOND, keepAssetsMs: 30 * DAY,
+      /** Themes someone looks at before using them: how long the link works, and how long the compiled pages are kept. */
+      previewMs: 2 * HOUR, keepPreviewMs: DAY,
+      /** How long CDNs may keep a page. */
+      cacheSeconds: 60,
+    },
+    checkout: {
+      /** How long an addon may take to say what its steps ask and cost; answers are used again for the same cart. */
+      addonMs: 10 * SECOND, reuseMs: MINUTE, lastAnswerMs: 10 * MINUTE,
+      maxChargeCents: 100_000_000, maxCharges: 20, maxStepFields: 30,
+      /** Answers per visitor (IP): a burst, then this many per second. */
+      rateBurst: 60, ratePerSecond: 1,
+      /** Orders from other systems, while addons take part in the checkout. */
+      orderRateBurst: 300, orderRatePerSecond: 5,
+      /** Placing one order may take this long before the cart can be used again. */
+      placeMs: MINUTE,
+      /** Carts nobody touched (the cart cookie lasts 30 days). */
+      keepCartsMs: 31 * DAY,
+    },
+    /** Moving the shop to another database. */
+    database: {
+      /** How often each server looks whether there is a move, and how old that may be when it is about to change something. */
+      pollMs: SECOND, freshMs: 5 * SECOND,
+      /** Each server shows this often that it is there. One that hasn't for this long is taken for stopped. */
+      presenceMs: 5 * SECOND, goneMs: 25 * SECOND,
+      /** How long every server has to answer that it can reach the new database, and that nothing is being changed any more. */
+      answerMs: 45 * SECOND,
+      /** A change waits this long for the last part of a move; then whoever made it is asked to try again. */
+      maxWaitMs: 2 * MINUTE,
+      /** Opening a database, and trying everything OpenShop needs from it. */
+      openMs: 20 * SECOND, checkMs: 2 * MINUTE,
+      /** Passes over everything while the shop goes on; the last part begins when a pass finds no more than this many differences. */
+      maxPasses: 8, fewChanges: 100,
     },
     orders: { maxLines: 50, maxQty: 99 },
     insights: { maxDays: 366 },

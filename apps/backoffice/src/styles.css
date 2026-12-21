@@ -124,7 +124,7 @@ textarea.inp{resize:vertical;min-height:110px}
 .pcard{display:flex;flex-direction:column;background:#fff;border:1px solid var(--line);border-radius:18px;overflow:hidden;transition:transform .2s cubic-bezier(.2,.8,.2,1),box-shadow .2s,border-color .15s}
 .pcard:hover{transform:translateY(-4px);box-shadow:0 22px 40px -18px rgba(20,26,51,.4);border-color:#c7cde0}
 .pvp{display:block;position:relative;height:190px;overflow:hidden;background:#fff;border-bottom:1px solid var(--line);text-decoration:none}
-.pvp iframe{position:absolute;left:0;top:0;width:1280px;height:812px;border:0;transform:scale(.2266);transform-origin:0 0;pointer-events:none}
+.pvp iframe{position:absolute;left:0;top:0;width:calc(100%/.2266);height:812px;border:0;transform:scale(.2266);transform-origin:0 0;pointer-events:none}
 .pvp::after{content:"";position:absolute;inset:0}
 .pbody{padding:14px 16px 16px;display:flex;flex-direction:column;gap:10px}
 .ptitle{display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -140,7 +140,7 @@ textarea.inp{resize:vertical;min-height:110px}
 .tcard{width:262px;padding:0 0 12px;border:1.5px solid var(--line);border-radius:16px;background:#fff;text-align:left;cursor:pointer;overflow:hidden;display:flex;flex-direction:column;gap:2px;transition:transform .2s,box-shadow .2s,border-color .15s}
 .tcard:hover{transform:translateY(-3px)}
 .tcard.on{border-color:var(--cobalt);box-shadow:0 0 0 4px rgba(43,75,255,.16)}
-.tcard .pvp{height:164px}.tcard .pvp iframe{transform:scale(.2)}
+.tcard .pvp{height:164px}.tcard .pvp iframe{width:500%;transform:scale(.2)}
 .tcard b{padding:10px 14px 0;font:800 15px var(--display)}.tcard small{padding:0 14px;color:var(--mut)}
 .nform{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-end}
 .nform .fld{margin:0;min-width:240px}

@@ -16,7 +16,7 @@ function pageDoc() {
   return { s, h, t, nodes: [s] as Node[] };
 }
 
-async function setup(page: { slug: string; system?: string | null; nodes?: Node[] } = { slug: 'about' }) {
+async function setup(page: { slug: string; system?: string | null; nodes?: Node[]; theme?: object } = { slug: 'about' }) {
   (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
     cb: (e: { contentRect: { width: number; height: number } }[]) => void;
     constructor(cb: (e: { contentRect: { width: number; height: number } }[]) => void) { this.cb = cb; }
@@ -26,7 +26,12 @@ async function setup(page: { slug: string; system?: string | null; nodes?: Node[
   const m = await mount(Builder, { inputs: { id: 'pg1' } });
   const d = pageDoc();
   await m.replyAll('GET', '/api/categories', categories);
-  await m.reply('GET', '/api/pages/pg1', { id: 'pg1', title: 'About', theme: {}, nodes: page.nodes ?? d.nodes, slug: page.slug, system: page.system ?? null });
+  await m.reply('GET', '/api/pages/pg1', { id: 'pg1', title: 'About', theme: page.theme ?? null, layout: 'shop', nodes: page.nodes ?? d.nodes, slug: page.slug, system: page.system ?? null });
+  await m.reply('GET', '/api/look', { name: 'Maison Dune', currency: '£', theme: { primary: '#2F6B4F' } });
+  const around = (id: string, text: string) => [{ id: `s${id}`, type: 'section', props: {}, style: {}, children: [{ id: `c${id}`, type: 'column', props: {}, style: {}, children: [{ id: `h${id}`, type: 'heading', props: { text }, style: {} }] }] }];
+  await m.reply('GET', '/api/pages', [{ id: 'top', system: 'header' }, { id: 'end', system: 'footer' }]);
+  await m.reply('GET', '/api/pages/top', { nodes: around('t', 'The header') });
+  await m.reply('GET', '/api/pages/end', { nodes: around('e', 'The footer') });
   await m.reply('GET', /^\/api\/products\?.*status=visible/, pageOf(summaries.filter((p) => p.active)));
   return { m, store: m.cmp.store, ...d };
 }
@@ -133,6 +138,27 @@ describe('page builder', () => {
     m.http.expectNone('/api/pages/pg1');
   });
 
+  it('publishes the shop\'s look when it changed, and the page\'s own look with the page', async () => {
+    const { m, store } = await setup();
+    store.setTheme({ primary: '#112233' }); await m.settle();
+    await m.click(button(m.el, 'Publish'));
+    const look = await m.reply('PUT', '/api/look', {});
+    expect(look.request.body.theme.primary).toBe('#112233');
+    expect('currency' in look.request.body.theme).toBe(false);
+    const page = await m.reply('PUT', '/api/pages/pg1', {});
+    expect([page.request.body.theme, page.request.body.layout]).toEqual([null, 'shop']);
+    store.setOwnLook(true); store.setAround('bare'); await m.settle();
+    await m.click(button(m.el, 'Publish'));
+    const own = await m.reply('PUT', '/api/pages/pg1', {});
+    expect([own.request.body.theme.primary, own.request.body.layout]).toEqual(['#112233', 'bare']);
+  });
+
+  it('the header has nothing around it', async () => {
+    const { m } = await setup({ slug: 'system-header', system: 'header' });
+    expect(m.text('.sys')).toContain('Header · every page');
+    expect(m.text('.right')).not.toContain('Around the page');
+  });
+
   it('essential pages keep their fixed address', async () => {
     const { m } = await setup({ slug: 'system-product', system: 'product' });
     expect(m.text('.sys')).toContain('Product page');
@@ -152,7 +178,7 @@ describe('page builder', () => {
     const { m, store, h } = await setup();
     const frame = m.el.querySelector('iframe') as HTMLIFrameElement;
     const doc = frame.contentDocument!;
-    doc.body.innerHTML = '<style id="os-css"></style><div id="os-head"></div><main id="os-root"></main>';
+    doc.body.innerHTML = '<style id="os-css"></style><div id="os-head"></div><div id="os-top"></div><main id="os-root"></main><div id="os-bottom"></div>';
     const calls: string[] = [];
     (frame.contentWindow as unknown as { osEditor: unknown }).osEditor = { setMode: (x: string) => calls.push(`mode:${x}`), setSelected: (x: string | null) => calls.push(`sel:${x}`) };
     m.cmp.onLoad();
@@ -162,6 +188,14 @@ describe('page builder', () => {
     expect(doc.getElementById('os-css')!.textContent).toContain('.os-section');
     expect(doc.getElementById('os-head')!.innerHTML).toContain('fonts.googleapis.com');
     expect(calls).toContain(`sel:${h.id}`);
+    // The shop's header and footer are around the page, to look at only, and its colours are the shop's.
+    expect(doc.getElementById('os-top')!.textContent).toBe('The header');
+    expect(doc.getElementById('os-bottom')!.textContent).toBe('The footer');
+    expect(doc.querySelector('#os-top [data-node]')).toBeNull();
+    expect(doc.getElementById('os-css')!.textContent).toContain('--primary:#2F6B4F');
+    store.setAround('bare'); await m.settle();
+    expect(doc.getElementById('os-top')!.textContent).toBe('');
+    store.setAround('shop'); await m.settle();
     await m.click(m.el.querySelector('button[aria-label=Preview]') as HTMLElement);
     expect(doc.body.classList.contains('os-editor')).toBe(false);
     expect(calls).toContain('mode:preview');
@@ -183,7 +217,7 @@ describe('page builder', () => {
     s.children![0].children = [{ ...newWidget('productGrid'), props: { categoryId: 'c-mugs', limit: 4, cols: 4 } }, { ...newWidget('productGrid'), props: { limit: 2, cols: 2 } }];
     const { m } = await setup({ slug: 'shop', nodes: [s] });
     const frame = m.el.querySelector('iframe') as HTMLIFrameElement;
-    frame.contentDocument!.body.innerHTML = '<style id="os-css"></style><div id="os-head"></div><main id="os-root"></main>';
+    frame.contentDocument!.body.innerHTML = '<style id="os-css"></style><div id="os-head"></div><div id="os-top"></div><main id="os-root"></main><div id="os-bottom"></div>';
     m.cmp.onLoad();
     m.cmp.store.setTitle('Shop');
     await m.settle();

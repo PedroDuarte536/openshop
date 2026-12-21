@@ -81,7 +81,8 @@ describe('authentication', () => {
   });
 
   it('lands on the first screen the member may use (menu order), or "No access yet"', async () => {
-    const { api } = setup('tok');
+    const { api, ctl } = setup('tok');
+    api.addonPagesLoaded.set(true);
     const landing = async (perms: string[] | 'sudo') => { api.me.set(meFor(perms)); return ((await run(homeGuard)) as UrlTree).toString(); };
     expect(await landing('sudo')).toBe('/products');
     expect(await landing(['customers.view', 'orders.cancel'])).toBe('/orders');
@@ -90,6 +91,15 @@ describe('authentication', () => {
     expect(await landing(['settings.manage'])).toBe('/settings');
     expect(await landing([])).toBe('/welcome');
     expect(await run(signedInGuard)).toBe(true);
+    // When an addon has put a card on the start page for them, that comes first.
+    api.me.set(meFor(['orders.view'])); api.addonPagesLoaded.set(false);
+    const first = run(homeGuard);
+    ctl.expectOne('/api/addon-views').flush({ views: [{ addon: 'a.b', name: 'A', kind: 'card', id: 'c', title: 'C', on: null, version: 'v', url: '/api/addon-ui/x' }] });
+    expect(((await first) as UrlTree).toString()).toBe('/start');
+    api.addonPagesLoaded.set(false); api.addonPages.set([]);
+    const failed = run(homeGuard);
+    ctl.expectOne('/api/addon-views').flush({}, { status: 500, statusText: 'x' });
+    expect(((await failed) as UrlTree).toString()).toBe('/orders');
   });
 
   it('a 403 reloads the permissions (and never signs out); a required password change opens My account', async () => {

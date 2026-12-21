@@ -1,0 +1,7 @@
+{
+  "type": "object",
+  "properties": {
+    "price": { "type": "number", "title": "Price of wrapping", "minimum": 0, "default": 2.5 },
+    "papers": { "type": "array", "title": "Papers", "items": { "type": "string", "enum": ["moss", "sand", "night"], "enumNames": ["Moss green", "Sand", "Night blue"] }, "default": ["moss", "sand", "night"] }
+  }
+}

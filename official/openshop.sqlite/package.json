@@ -1,0 +1,14 @@
+{
+  "name": "@openshop/db-sqlite",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./store": "./store.ts"
+  },
+  "dependencies": {
+    "@openshop/db": "*"
+  },
+  "license": "MIT"
+}

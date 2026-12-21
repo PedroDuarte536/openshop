@@ -3,6 +3,8 @@
 // columns are exactly what import reads, so export -> import changes nothing.
 import { Readable } from "node:stream";
 import type { AttrValue, AttributeDef, Category, Db, Product, VariantGroup } from "../types.ts";
+import { addonCell, addonTargets, addonValuesOf, productAddonFields, type AddonProductFields } from "./addon-values.ts";
+import { fieldOf } from "../addons/storage.ts";
 import { displayValue, productType } from "./model.ts";
 import { CONFIG } from "../config.ts";
 
@@ -33,11 +35,13 @@ export function attrCell(v: AttrValue | undefined, d: AttributeDef, decimal: "."
   return d.type === "choice" ? displayValue(v, d) : v;
 }
 
-export interface ExportContext { categories: Map<string, Category>; defs: AttributeDef[]; groups: Map<string, VariantGroup>; skuOf: (id: string) => string | null; withDeleted: boolean }
+export interface ExportContext { categories: Map<string, Category>; defs: AttributeDef[]; groups: Map<string, VariantGroup>; skuOf: (id: string) => string | null; withDeleted: boolean; addons: AddonProductFields[] }
+/** A spreadsheet gets the addon values staff may edit; a backup gets all of them. */
+const addonColumns = (x: ExportContext) => addonTargets(x.addons).filter((t) => t.field.editable);
 
 export function csvHeader(x: ExportContext): string[] {
   return ["id", "sku", "type", "name", "visible", "price", "stock", "category", "description", "images",
-    ...x.defs.map((d) => `attr:${d.key}`),
+    ...x.defs.map((d) => `attr:${d.key}`), ...addonColumns(x).map((t) => t.value),
     "bundle_components", "bundle_pricing", "bundle_offers", "bundle_show_on_components", "variant_group", "variant_by", "variant_position",
     ...(x.withDeleted ? ["deleted"] : [])];
 }
@@ -48,7 +52,7 @@ export function csvRowOf(p: Product, x: ExportContext, decimal: "." | ","): unkn
   return [
     p.id, p.sku ?? "", productType(p), p.name, p.active ? "yes" : "no", money(p.price, decimal), bundle ? "" : p.stock,
     p.categoryId ? x.categories.get(p.categoryId)?.slug ?? "" : "", p.description ?? "", (p.images ?? []).join("|"),
-    ...x.defs.map((d) => attrCell(p.attributes?.[d.key], d, decimal)),
+    ...x.defs.map((d) => attrCell(p.attributes?.[d.key], d, decimal)), ...addonColumns(x).map((t) => addonCell(t.field, p[fieldOf(t.addon, t.field.key)], decimal)),
     bundle ? bundle.components.map((c) => `${x.skuOf(c.productId) ?? c.productId}*${c.qty}`).join("|") : "",
     bundle ? bundle.priceMode : "", bundle ? bundle.offerScope : "", bundle ? (bundle.showOnComponents ? "yes" : "no") : "",
     g ? g.id : "", g ? g.differentiators.map((d) => d.key).join("|") : "", g && p.variantPosition !== undefined ? p.variantPosition : "",
@@ -57,12 +61,12 @@ export function csvRowOf(p: Product, x: ExportContext, decimal: "." | ","): unkn
 }
 
 export async function exportContext(db: Db, withDeleted: boolean): Promise<ExportContext> {
-  const [categories, defs, groups, products] = await Promise.all([db.categories.find({}), db.attributes.find({}), db.variantGroups.find({}), db.products.find({})]);
+  const [categories, defs, groups, products, addons] = await Promise.all([db.categories.find({}), db.attributes.find({}), db.variantGroups.find({}), db.products.find({}), db.addons.find({}, { sort: { id: 1 } })]);
   // Bundle components are written by SKU when they have one (readable, and stable across shops), otherwise by id.
   const skuById = new Map(products.filter((p) => p.sku).map((p) => [p.id, p.sku as string]));
   return {
     categories: new Map(categories.map((c) => [c.id, c])), defs: defs.sort((a, b) => a.position - b.position || a.key.localeCompare(b.key)),
-    groups: new Map(groups.map((g) => [g.id, g])), skuOf: (id) => skuById.get(id) ?? null, withDeleted,
+    groups: new Map(groups.map((g) => [g.id, g])), skuOf: (id) => skuById.get(id) ?? null, withDeleted, addons: productAddonFields(addons),
   };
 }
 
@@ -99,6 +103,7 @@ export async function catalogueJson(db: Db, ids: string[], x: ExportContext) {
       id: p.id, sku: p.sku ?? null, type: productType(p), name: p.name, active: p.active, price: p.price, stock: p.stock,
       category: p.categoryId ? x.categories.get(p.categoryId)?.slug ?? null : null, description: p.description ?? "", images: p.images ?? [],
       attributes: p.attributes ?? {},
+      ...((v) => (Object.keys(v).length ? { addonValues: v } : {}))(addonValuesOf(x.addons, p)),
       ...(productType(p) === "bundle" && p.bundle ? { bundle: { ...p.bundle, components: p.bundle.components.map((c) => ({ ref: x.skuOf(c.productId) ?? c.productId, qty: c.qty })) } } : {}),
       variantGroup: p.variantGroupId ?? null, variantPosition: p.variantPosition ?? null,
       ...(p.deletedAt ? { deleted: true } : {}),
