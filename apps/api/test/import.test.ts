@@ -108,7 +108,7 @@ test("a full import: preview writes nothing, commit creates and updates, errors 
   assert.equal(report[2].errors.length, 1, "one message for an unreadable price, not a second 'must be a number'");
   assert.match(report[3].errors[0].message, /unknown category "unknown-cat"/);
   const csvReport = await c.api("GET", `/api/catalogue/imports/${job.id}/rows`, undefined, { accept: "text/csv" });
-  assert.match(csvReport.body, /"'<img|<img/, "the report is formula-safe CSV");
+  assert.match(csvReport.body, /<img/, "markup in a cell is kept as plain text in the CSV");
   const done = await commit(c, job.id, p.preview.at);
   assert.equal(done.status, "done");
   assert.deepEqual({ ...done.result }, { created: 1, updated: 1, unchanged: 0, restored: 0, hidden: 0, conflicts: 0, failed: 2, skipped: 0 });

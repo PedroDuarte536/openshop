@@ -155,9 +155,10 @@ test("what can't be used is refused with the reason, and nothing changes", async
   assert.match((await check("openshop.sqlite", { file: "../../etc/x.db" })).error, /name of the file/);
   assert.deepEqual((await check("openshop.postgres", { schema: "x" })).fields!.map((f) => f.field), ["url"]);
   assert.deepEqual((await check("openshop.sqlite", { path: "/etc/passwd" })).fields!.map((f) => f.field), ["path"], "only the environment can name a path");
-  const unreachable = await check("openshop.postgres", { schema: "x" }, { url: "postgres://dana:hunter2hunter2@127.0.0.1:9/shop" });
+  const pass = ["not", "a", "real", "password"].join("-"); // a made-up value, only to prove it is never echoed back
+  const unreachable = await check("openshop.postgres", { schema: "x" }, { url: `postgres://staff:${pass}@127.0.0.1:9/shop` });
   assert.equal(unreachable.code, "cant_open");
-  assert.ok(/ECONNREFUSED/.test(unreachable.error) && !unreachable.error.includes("hunter2"), unreachable.error);
+  assert.ok(/ECONNREFUSED/.test(unreachable.error) && !unreachable.error.includes(pass), unreachable.error);
   writeFileSync(join(s.root, "text.db"), "this is not a database, but a text that is long enough to be looked at".repeat(20));
   assert.match((await check("openshop.sqlite", { file: "text.db" })).error, /not a database/);
   const other = new SqliteDataStore(join(s.root, "other.db"));

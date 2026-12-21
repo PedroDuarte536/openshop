@@ -1,84 +1,75 @@
 {
  "_comment": "The access matrix of docs/iam-plan-v2.md §2.12 as data. Read by apps/api/test/access-matrix.test.ts, scripts/e2e-access.py and scripts/seed-demo.py. 'allowed' is the reviewed expectation; 'needs' is the rule; the test checks that both agree.",
  "password": "dune-staff-2026",
+ "domain": "maison-dune.test",
  "personas": [
   {
    "id": "olivia",
    "name": "Olivia Owner",
    "sudo": true,
    "groups": [],
-   "note": "owner (sudo)",
-   "email": "olivia@maison-dune.test"
+   "note": "owner (sudo)"
   },
   {
    "id": "sam",
    "name": "Sam Manager",
    "groups": [
     "shop-manager"
-   ],
-   "email": "sam@maison-dune.test"
+   ]
   },
   {
    "id": "pat",
    "name": "Pat Packer",
    "groups": [
     "fulfilment"
-   ],
-   "email": "pat@maison-dune.test"
+   ]
   },
   {
    "id": "cleo",
    "name": "Cleo Catalogue",
    "groups": [
     "catalogue-editor"
-   ],
-   "email": "cleo@maison-dune.test"
+   ]
   },
   {
    "id": "dana",
    "name": "Dana Designer",
    "groups": [
     "content-editor"
-   ],
-   "email": "dana@maison-dune.test"
+   ]
   },
   {
    "id": "max",
    "name": "Max Marketing",
    "groups": [
     "promotions"
-   ],
-   "email": "max@maison-dune.test"
+   ]
   },
   {
    "id": "suki",
    "name": "Suki Support",
    "groups": [
     "customer-support"
-   ],
-   "email": "suki@maison-dune.test"
+   ]
   },
   {
    "id": "finn",
    "name": "Finn Finance",
    "groups": [
     "finance"
-   ],
-   "email": "finn@maison-dune.test"
+   ]
   },
   {
    "id": "vera",
    "name": "Vera Viewer",
    "groups": [
     "read-only"
-   ],
-   "email": "vera@maison-dune.test"
+   ]
   },
   {
    "id": "nico",
    "name": "Nico NoGroups",
-   "groups": [],
-   "email": "nico@maison-dune.test"
+   "groups": []
   },
   {
    "id": "mia",
@@ -86,8 +77,7 @@
    "groups": [
     "fulfilment",
     "content-editor"
-   ],
-   "email": "mia@maison-dune.test"
+   ]
   },
   {
    "id": "ivy",
@@ -95,8 +85,7 @@
    "groups": [
     "fulfilment"
    ],
-   "state": "invited",
-   "email": "ivy@maison-dune.test"
+   "state": "invited"
   },
   {
    "id": "sid",
@@ -104,8 +93,7 @@
    "groups": [
     "fulfilment"
    ],
-   "state": "suspended",
-   "email": "sid@maison-dune.test"
+   "state": "suspended"
   },
   {
    "id": "rex",
@@ -113,8 +101,7 @@
    "groups": [
     "fulfilment"
    ],
-   "state": "removed",
-   "email": "rex@maison-dune.test"
+   "state": "removed"
   }
  ],
  "rows": [

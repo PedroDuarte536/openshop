@@ -16,8 +16,9 @@ import { addonFiles, b64, zip } from "./addon-helpers.ts";
 
 interface Req { method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE"; url: string; status: number; body?: unknown; png?: boolean; accept?: string; adoptToken?: boolean; relogin?: boolean }
 interface Row { id: string; label: string; needs: Requirement; allowed: string[]; api: Req[] }
-interface Persona { id: string; name: string; email: string; sudo?: boolean; groups: string[]; state?: "invited" | "suspended" | "removed" }
-const M = JSON.parse(readFileSync(new URL("./access-matrix.json", import.meta.url), "utf8")) as { password: string; personas: Persona[]; rows: Row[]; menus: Record<string, string[]>; screens: { path: string; allowed: string[] }[] };
+interface Persona { id: string; name: string; email: string; /* derived below */ sudo?: boolean; groups: string[]; state?: "invited" | "suspended" | "removed" }
+const M = JSON.parse(readFileSync(new URL("./access-matrix.json", import.meta.url), "utf8")) as { password: string; domain: string; personas: Persona[]; rows: Row[]; menus: Record<string, string[]>; screens: { path: string; allowed: string[] }[] };
+for (const p of M.personas) p.email = `${p.id}@${M.domain}`; // the file holds ids and names; addresses are derived
 const ACTIVE = M.personas.filter((p) => !p.state);
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6360000000020001e221bc330000000049454e44ae426082", "hex");
 

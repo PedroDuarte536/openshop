@@ -386,6 +386,7 @@ def seed_team(token):
     the 8 template groups, one member per group, a member without groups, one in two groups, and an invited,
     a suspended and a removed member. The owner is the ADMIN_EMAIL account. Staff password: see access-matrix.json."""
     m = json.load(open(MATRIX))
+    for p in m["personas"]: p["email"] = f'{p["id"]}@{m["domain"]}'  # the file holds ids and names; addresses are derived
     catalog = call("GET", "/api/permissions", token=token)
     groups = {g["name"]: g for g in call("GET", "/api/staff-groups", token=token)}
     by_template = {}

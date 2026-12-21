@@ -18,6 +18,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BO = os.environ.get("BO", "http://localhost:4300")
 API = os.environ.get("API", "http://localhost:3100")
 M = json.load(open(os.path.join(ROOT, "apps", "api", "test", "access-matrix.json")))
+for _p in M["personas"]: _p["email"] = f'{_p["id"]}@{M["domain"]}'  # the file holds ids and names; addresses are derived
 ENV = {k: v for k, v in (l.strip().split("=", 1) for l in open(os.path.join(ROOT, ".env.demo")) if "=" in l)}
 SHOTS = os.environ.get("SHOTS", "/tmp/e2e-access")
 os.makedirs(SHOTS, exist_ok=True)
